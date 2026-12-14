@@ -18,6 +18,16 @@
 // ================== БАЗОВЫЕ НАСТРОЙКИ ==================
 const W = 960, H = 540, T = 48, ROWS = 12, CAMY = ROWS * T - H;
 const GRAV = 2200, JUMP = 860, SPRING = 1250, RUN = 270, MAXFALL = 950;
+// Баланс сложности — всё в одном месте
+const DIFF = {
+  inv: 1.0,          // неуязвимость после удара, с
+  walk: 55, walkUp: 5, // скорость ходячих врагов: walk + walkUp × номер мира
+  hopV: 700, hopEvery: 1.25,
+  shootEvery: 2.0, shootRange: 480,
+  dropEvery: 1.1,    // тучки/тарелки роняют капли
+  bossHp: { wind: 4, meteor: 5 },
+  pitHurts: true     // падение в яму отнимает сердечко
+};
 const FONT = '"Trebuchet MS","Verdana","DejaVu Sans",sans-serif';
 const CONF = ['#ff5d73', '#ffd23f', '#3ec1d3', '#7ed957', '#b388ff', '#ff9f1a'];
 const HEROES = {
@@ -124,8 +134,11 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ================== СОХРАНЕНИЕ ==================
 const SAVE_KEY = 'mirgame_save_v1';
-let save = { unlocked: 1, parts: 0, intro: false, best: [0, 0, 0, 0, 0], music: true, voice: true, hero: 'mir' };
+const NW = 10; // число уровней
+let save = { unlocked: 1, parts: 0, intro: false, intro2: false, best: Array(NW).fill(0), music: true, voice: true, hero: 'mir' };
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s) save = Object.assign(save, s); } catch (e) {}
+// старые сохранения: кто прошёл 5 уровней, тому сразу открыт 6-й
+if (save.parts >= 5 && save.unlocked < 6) save.unlocked = 6;
 function applyHero() {
   HERO = HEROES[save.hero] || HEROES.mir;
   const w = WORLDS[3];
@@ -259,7 +272,22 @@ const SONGS = {
     bass: seqParse('C3 . G2 . C3 . G2 . E3 . G2 . C3 . . . F2 . C3 . F2 . C3 . G2 . G2 . C3 . . .') },
   w5: { bpm: 104,
     lead: seqParse('D5 F#5 A5 D6 A5 F#5 D5 . E5 G5 B5 E6 B5 G5 E5 . F#5 A5 D6 F#6 E6 D6 C#6 . D6 . A5 . F#5 . . .'),
-    bass: seqParse('D3 . A2 . D3 . A2 . E3 . B2 . E3 . B2 . F#2 . C#3 . B2 . A2 . D3 . . . D3 . . .') }
+    bass: seqParse('D3 . A2 . D3 . A2 . E3 . B2 . E3 . B2 . F#2 . C#3 . B2 . A2 . D3 . . . D3 . . .') },
+  w6: { bpm: 112, // снежная, звонкая
+    lead: seqParse('E6 . B5 . G5 . B5 . E6 . F#6 . G6 . . . D6 . A5 . F#5 . A5 . D6 . E6 . F#6 . . .'),
+    bass: seqParse('E3 . . . B2 . . . E3 . . . G2 . . . D3 . . . A2 . . . D3 . . . B2 . . .') },
+  w7: { bpm: 128, // морская, покачивается
+    lead: seqParse('G5 . E5 G5 C6 . G5 . A5 . F5 A5 C6 . A5 . G5 . E5 G5 B5 . G5 . F5 E5 D5 . C5 . . .'),
+    bass: seqParse('C3 . G2 . C3 . G2 . F2 . C3 . F2 . C3 . G2 . D3 . G2 . D3 . C3 . G2 . C3 . . .') },
+  w8: { bpm: 138, // сладкая, весёлая
+    lead: seqParse('C6 B5 A5 G5 A5 . E5 . F5 G5 A5 . G5 . . . A5 B5 C6 D6 C6 . A5 . G5 . E5 . F5 G5 C6 .'),
+    bass: seqParse('F2 . C3 . F2 . C3 . C3 . G2 . C3 . G2 . F2 . C3 . A2 . E3 . G2 . D3 . C3 . G2 .') },
+  w9: { bpm: 100, // ночная, загадочная
+    lead: seqParse('A4 . C5 . E5 . A5 . G5 . E5 . C5 . . . F4 . A4 . C5 . F5 . E5 . D5 . B4 . E5 . . .'),
+    bass: seqParse('A2 . . . E2 . . . A2 . . . C3 . . . F2 . . . C3 . . . E2 . . . E2 . . .') },
+  w10: { bpm: 118, // космическая
+    lead: seqParse('C5 G5 C6 G5 D#5 G5 D#6 . D5 A#5 D6 A#5 F5 A#5 F6 . G5 C6 G6 C6 D#6 D6 C6 A#5 C6 . G5 . C6 . . .'),
+    bass: seqParse('C3 . C3 . G2 . G2 . A#2 . A#2 . F2 . F2 . C3 . C3 . D#3 . A#2 . C3 . G2 . C3 . . .') }
 };
 const Music = {
   cur: null, step: 0, next: 0,
@@ -306,6 +334,7 @@ const Voice = {
 Voice.init();
 
 // ================== УРОВНИ ==================
+// Ряд 10 — верх земли, ряд 9 — клетка над землёй. Ямы ≤ 3 клеток (с двойным прыжком — больше).
 function L1(b) {
   b.start(2);
   b.ground(0, 24);
@@ -313,73 +342,86 @@ function L1(b) {
   b.coins(6, 9, 3);
   b.sign(10, 'ПРОБЕЛ —\nпрыжок!');
   b.block(12, 9, 2, 1); b.coins(12, 8, 2);
-  b.plat(15, 8, 4); b.coins(15, 7, 4);
+  b.plat(15, 7, 4); b.coins(15, 6, 4);
   b.sign(20, HERO.girl ? 'X — волшебная\nпалочка!' : 'X — удар\nмечом!');
   b.slime(23);
-  b.coin(25, 8); b.coin(26, 8);
-  b.ground(27, 52);
-  b.block(31, 9, 2, 1); b.block(33, 8, 2, 2);
-  b.coins(31, 8, 2); b.coins(33, 7, 2);
-  b.check(38);
-  b.plat(41, 8, 3); b.plat(45, 6, 3); b.coins(45, 5, 3);
-  b.slime(49);
-  b.ground(55, 76);
-  b.sign(57, 'Пружинка!');
-  b.spring(59); b.coin(59, 6); b.coin(59, 5); b.coin(59, 4);
-  b.coins(63, 9, 4);
-  b.hopper(68);
-  b.goal(73);
+  b.coin(25, 8); b.coin(26, 7); b.coin(27, 8);
+  b.ground(28, 54);
+  b.block(31, 9, 2, 1); b.block(33, 8, 2, 2); b.block(35, 7, 1, 3);
+  b.coins(31, 8, 2); b.coins(33, 7, 2); b.coin(35, 6);
+  b.slime(39);
+  b.check(41);
+  b.plat(43, 8, 3); b.plat(47, 6, 3); b.coins(47, 5, 3);
+  b.hopper(50);
+  b.slime(53);
+  b.coin(56, 7);
+  b.ground(58, 84);
+  b.sign(60, 'Пружинка!');
+  b.spring(62); b.coin(62, 6); b.coin(62, 5); b.coin(62, 4);
+  b.plat(64, 3, 4); b.coins(64, 2, 4);
+  b.coins(66, 9, 4);
+  b.hopper(70);
+  b.slime(74); b.slime(78);
+  b.goal(81);
 }
 function L2(b) {
   b.start(2);
-  b.ground(0, 15); b.coins(5, 9, 3);
-  b.plat(10, 7, 3); b.coins(10, 6, 3);
-  b.ground(18, 30);
-  b.coin(16, 8); b.coin(17, 8);
-  b.slime(22);
-  b.plat(24, 7, 3); b.coins(24, 6, 3);
-  b.plat(28, 5, 3); b.coins(28, 4, 3);
-  b.coin(32, 8);
-  b.ground(34, 46);
-  b.block(37, 8, 1, 2); b.coin(37, 7);
-  b.check(41);
-  b.slime(44);
-  b.plat(48, 8, 2); b.coins(48, 7, 2); b.coin(51, 7);
-  b.ground(53, 77);
+  b.ground(0, 14); b.coins(5, 9, 3);
+  b.plat(9, 7, 3); b.coins(9, 6, 3);
+  b.slime(12);
+  b.coin(15, 8); b.coin(16, 7); b.coin(17, 8);
+  b.ground(18, 32);
+  b.slime(21); b.slime(29);
+  b.plat(23, 7, 3); b.coins(23, 6, 3);
+  b.plat(27, 5, 3); b.coins(27, 4, 3);
+  b.shooter(31);
+  b.coin(34, 7);
+  b.ground(36, 50);
+  b.block(39, 8, 1, 2); b.coin(39, 7);
+  b.check(42);
+  b.slime(45); b.slime(48);
+  b.coin(52, 7);
+  b.ground(54, 80);
   b.slime(57);
   b.spring(61); b.coin(61, 6); b.coin(61, 5); b.coin(61, 4); b.coin(61, 3);
-  b.slime(66);
-  b.shooter(71);
-  b.plat(69, 7, 3); b.coins(69, 6, 3);
-  b.plat(73, 5, 3); b.coins(73, 4, 3);
-  b.ground(80, 92);
-  b.coins(82, 9, 3);
-  b.shooter(86);
-  b.goal(90);
+  b.slime(65);
+  b.plat(68, 7, 3); b.coins(68, 6, 3);
+  b.shooter(70);
+  b.plat(72, 5, 3); b.coins(72, 4, 3);
+  b.slime(76);
+  b.coin(82, 7);
+  b.ground(84, 106);
+  b.check(85);
+  b.coins(87, 9, 3);
+  b.shooter(91);
+  b.block(94, 9, 2, 1); b.block(96, 8, 2, 2);
+  b.shooter(97, 7);
+  b.slime(101);
+  b.goal(104);
 }
 function L3(b) {
   b.start(2);
-  b.ground(0, 20);
-  b.coins(3, 9, 2);
+  b.ground(0, 20); b.coins(3, 9, 2);
   b.seq(6, 9, 0);
-  b.plat(10, 8, 3); b.seq(11, 7, 1); b.coin(10, 7); b.coin(12, 7);
-  b.slime(16);
-  b.coin(22, 8);
-  b.ground(24, 40);
+  b.plat(10, 7, 3); b.seq(11, 6, 1); b.coin(10, 6); b.coin(12, 6);
+  b.hopper(15); b.slime(18);
+  b.coin(22, 7);
+  b.ground(24, 42);
   b.block(27, 9, 2, 1); b.block(29, 8, 2, 2);
   b.coins(27, 8, 2); b.seq(30, 7, 2);
-  b.hopper(33);
-  b.check(35);
-  b.mover(41, 8, 3, 'x', 41, 47, 90);
-  b.seq(45, 7, 3);
-  b.ground(50, 75);
-  b.slime(53);
-  b.spring(58); b.coin(58, 6); b.seq(58, 4, 4);
-  b.coins(60, 9, 2);
-  b.hopper(63);
-  b.door(66);
-  b.coins(68, 9, 2);
-  b.goal(71);
+  b.hopper(33); b.hopper(37);
+  b.check(40);
+  b.mover(43, 8, 3, 'x', 43, 50, 110);
+  b.seq(48, 6, 3);
+  b.ground(55, 82);
+  b.slime(58);
+  b.spring(63); b.coin(63, 6); b.seq(63, 4, 4);
+  b.coins(66, 9, 2);
+  b.slime(68); b.hopper(71);
+  b.door(74);
+  b.coins(76, 9, 2);
+  b.hopper(78);
+  b.goal(80);
 }
 function L4(b) {
   b.start(2);
@@ -387,63 +429,225 @@ function L4(b) {
   b.block(8, 9, 1, 1); b.block(9, 8, 1, 2); b.block(10, 7, 1, 3);
   b.plat(13, 7, 3); b.coins(13, 6, 3);
   b.slime(16);
-  b.check(17);
   b.coin(20, 8);
-  b.ground(22, 52);
+  b.ground(22, 54);
   b.slime(26);
   b.flyer(30, 6, 3);
   b.coins(29, 9, 3);
-  b.mover(35, 9, 2, 'y', 9, 4, 70);
+  b.mover(35, 9, 2, 'y', 9, 4, 80);
   b.plat(38, 4, 5); b.coin(38, 3); b.coin(42, 3);
   b.slime(45);
   b.check(48);
-  b.coin(54, 8);
-  b.ground(56, 84);
-  b.spring(60); b.plat(62, 4, 4); b.coin(62, 3);
+  b.slime(51);
+  b.coin(56, 8);
+  b.ground(58, 90);
+  b.flyer(61, 6, 2);
+  b.spring(63); b.plat(65, 4, 4); b.coin(65, 3);
   // буквы имени героя
-  if (HERO.letters.length === 6) { b.seq(10, 6, 0); b.seq(12, 9, 1); b.seq(33, 9, 2); b.seq(40, 3, 3); b.seq(64, 3, 4); b.seq(74, 9, 5); }
-  else { b.seq(10, 6, 0); b.seq(40, 3, 1); b.seq(64, 3, 2); }
+  if (HERO.letters.length === 6) { b.seq(10, 6, 0); b.seq(12, 9, 1); b.seq(33, 9, 2); b.seq(40, 3, 3); b.seq(67, 3, 4); b.seq(77, 9, 5); }
+  else { b.seq(10, 6, 0); b.seq(40, 3, 1); b.seq(67, 3, 2); }
   b.slime(70);
-  b.flyer(69, 6, 3);
-  b.coins(72, 9, 2);
-  b.door(76);
-  b.goal(80);
+  b.flyer(72, 6, 3);
+  b.coins(74, 9, 2);
+  b.hopper(79);
+  b.door(82);
+  b.slime(85);
+  b.goal(87);
 }
 function L5(b) {
   b.start(2);
   b.ground(0, 10);
   b.sign(5, 'Прыгни ещё раз\nв воздухе!');
   b.coins(7, 9, 2);
-  b.plat(12, 8, 3); b.coins(12, 7, 3);
-  b.plat(17, 6, 3); b.coins(17, 5, 3);
-  b.plat(22, 8, 3); b.coin(23, 7);
-  b.ground(27, 35); b.check(29); b.slime(33);
-  b.mover(37, 8, 3, 'x', 37, 43, 100); b.coin(40, 6); b.coin(42, 6);
-  b.ground(47, 56); b.spring(51); b.coin(51, 6); b.coin(51, 5); b.coin(51, 4); b.slime(54);
-  b.plat(58, 7, 3); b.coins(58, 6, 3);
-  b.plat(63, 5, 3); b.coins(63, 4, 3);
-  b.flyer(64, 2, 3);
-  b.plat(68, 7, 3); b.coins(68, 6, 3);
-  b.ground(73, 80); b.check(75);
-  b.mover(82, 9, 2, 'y', 9, 4, 70);
-  b.plat(85, 4, 4); b.coins(85, 3, 4);
-  b.plat(91, 6, 3); b.coins(91, 5, 3);
-  b.flyer(93, 2, 2);
-  b.ground(96, 121); b.check(97); b.coins(99, 9, 2);
-  b.boss(110);
-  b.goal(117, 9, true);
+  b.plat(13, 8, 3); b.coins(13, 7, 3);
+  b.plat(20, 6, 3); b.coins(20, 5, 3);
+  b.plat(26, 8, 3); b.coin(27, 7);
+  b.ground(31, 40); b.check(32); b.slime(36); b.slime(39);
+  b.mover(42, 8, 3, 'x', 42, 49, 120); b.coin(45, 6); b.coin(48, 6);
+  b.ground(54, 62); b.spring(57); b.coin(57, 6); b.coin(57, 5); b.coin(57, 4); b.slime(60);
+  b.plat(64, 7, 3); b.coins(64, 6, 3);
+  b.plat(69, 5, 3); b.coins(69, 4, 3);
+  b.flyer(70, 2, 3);
+  b.plat(74, 7, 3); b.coins(74, 6, 3);
+  b.flyer(77, 4, 2);
+  b.ground(79, 86); b.check(80); b.slime(84);
+  b.mover(88, 9, 2, 'y', 9, 4, 80);
+  b.plat(91, 4, 4); b.coins(91, 3, 4);
+  b.flyer(94, 1, 2);
+  b.plat(97, 6, 3); b.coins(97, 5, 3);
+  b.flyer(99, 2, 2);
+  b.plat(102, 8, 2);
+  b.ground(106, 132); b.check(107); b.coins(109, 9, 2);
+  b.boss(120);
+  b.goal(128, 9, true);
+}
+// ---------- Вторая часть: супер-детальки ----------
+function L6(b) { // лёд: герой скользит
+  b.start(2);
+  b.ground(0, 16);
+  b.sign(5, 'Скользко!\nНе разгоняйся!');
+  b.coins(7, 9, 3);
+  b.slime(13);
+  b.coin(17, 8); b.coin(18, 8);
+  b.ground(19, 34);
+  b.block(22, 9, 2, 1); b.block(24, 8, 2, 2);
+  b.coins(22, 8, 2); b.coins(24, 7, 2);
+  b.shooter(29);
+  b.plat(30, 7, 3); b.coins(30, 6, 3);
+  b.slime(33);
+  b.coin(36, 7);
+  b.ground(38, 56);
+  b.check(39);
+  b.hopper(43);
+  b.plat(46, 7, 3); b.coins(46, 6, 3);
+  b.slime(48); b.slime(52);
+  b.shooter(55);
+  b.coin(58, 8);
+  b.ground(60, 72);
+  b.spring(63); b.coin(63, 6); b.coin(63, 5); b.coin(63, 4);
+  b.plat(65, 3, 4); b.coins(65, 2, 4);
+  b.slime(69);
+  b.mover(74, 8, 3, 'x', 74, 82, 100); b.coins(77, 6, 3);
+  b.ground(87, 112);
+  b.check(88);
+  b.shooter(93);
+  b.block(96, 9, 1, 1); b.block(97, 8, 1, 2); b.block(98, 7, 3, 3);
+  b.shooter(100, 6);
+  b.slime(104); b.hopper(107);
+  b.goal(110);
+}
+function L7(b) { // из воды выпрыгивают рыбки
+  b.start(2);
+  b.ground(0, 14);
+  b.sign(5, 'Рыбки прыгают!\nПодожди!');
+  b.coins(7, 9, 3);
+  b.fish(16, 6);
+  b.ground(18, 30);
+  b.slime(22);
+  b.plat(24, 7, 3); b.coins(24, 6, 3);
+  b.slime(28);
+  b.fish(32, 5, 0.7);
+  b.ground(34, 48);
+  b.check(35);
+  b.block(39, 9, 2, 1); b.coins(39, 8, 2);
+  b.slime(43); b.slime(46);
+  b.fish(50, 6, 0.3);
+  b.ground(52, 58);
+  b.mover(60, 9, 3, 'x', 60, 68, 110); b.coins(63, 7, 3);
+  b.ground(72, 92);
+  b.check(73);
+  b.slime(77); b.slime(82);
+  b.spring(83); b.coin(83, 6); b.coin(83, 5); b.coin(83, 4);
+  b.plat(85, 3, 5); b.coins(85, 2, 5);
+  b.slime(90);
+  b.fish(94, 6, 0.5);
+  b.ground(96, 102);
+  b.coins(98, 9, 2);
+  b.fish(104, 5, 1.2);
+  b.ground(106, 126);
+  b.slime(110); b.slime(114);
+  b.block(117, 9, 2, 1); b.coins(117, 8, 2);
+  b.slime(121);
+  b.goal(123);
+}
+function L8(b) { // печеньки крошатся
+  b.start(2);
+  b.ground(0, 12);
+  b.sign(5, 'Печенье\nкрошится!');
+  b.coins(7, 9, 3);
+  b.crumble(14, 8, 2); b.coins(14, 7, 2);
+  b.crumble(18, 8, 2); b.coins(18, 7, 2);
+  b.ground(22, 36);
+  b.slime(26); b.flyer(29, 6, 3);
+  b.plat(31, 7, 3); b.coins(31, 6, 3);
+  b.hopper(34);
+  b.crumble(39, 8, 2); b.coins(39, 7, 2);
+  b.crumble(43, 6, 2); b.coins(43, 5, 2);
+  b.crumble(47, 8, 2); b.coins(47, 7, 2);
+  b.ground(51, 68);
+  b.check(52);
+  b.slime(56); b.hopper(59); b.flyer(62, 6, 3);
+  b.spring(65); b.coin(65, 6); b.coin(65, 5);
+  b.plat(67, 3, 3); b.coins(67, 2, 3);
+  b.crumble(70, 8, 1);
+  b.ground(72, 84);
+  b.slime(75); b.slime(80);
+  b.crumble(86, 8, 2); b.coins(86, 7, 2);
+  b.crumble(90, 7, 2); b.coins(90, 6, 2);
+  b.crumble(94, 8, 2); b.coins(94, 7, 2);
+  b.flyer(91, 4, 3);
+  b.ground(98, 118);
+  b.check(99);
+  b.hopper(103); b.slime(107); b.flyer(110, 6, 3); b.hopper(113);
+  b.goal(116);
+}
+function L9(b) { // колючки и ёжики (на ёжика прыгать нельзя)
+  b.start(2);
+  b.ground(0, 24);
+  b.sign(5, 'Колючки!\nПерепрыгни!');
+  b.coins(6, 9, 2);
+  b.spikes(10, 11); b.coin(10, 7); b.coin(11, 7);
+  b.sign(15, HERO.girl ? 'Ёжика — только\nпалочкой!' : 'Ёжика — только\nмечом!');
+  b.hedgehog(20);
+  b.coin(26, 8);
+  b.ground(28, 46);
+  b.spikes(31, 33); b.plat(31, 7, 3); b.coins(31, 6, 3);
+  b.flyer(37, 6, 3);
+  b.hedgehog(41);
+  b.check(43);
+  b.coin(48, 7);
+  b.ground(50, 70);
+  b.block(53, 9, 2, 1); b.spikes(55, 57); b.block(58, 9, 2, 1); b.coins(55, 7, 3);
+  b.slime(62); b.hedgehog(67);
+  b.flyer(65, 5, 3);
+  b.mover(72, 8, 3, 'x', 72, 79, 100);
+  b.ground(84, 102);
+  b.check(85);
+  b.spring(87); b.spikes(88, 92); b.coins(88, 4, 5);
+  b.hedgehog(97); b.flyer(98, 6, 2);
+  b.coin(104, 8);
+  b.ground(106, 126);
+  b.spikes(109, 110); b.hedgehog(114); b.spikes(118, 119); b.slime(122);
+  b.goal(124);
+}
+function L10(b) { // космос: прыгаешь выше, двойной прыжок, босс
+  b.start(2);
+  b.ground(0, 10);
+  b.sign(5, 'В космосе\nпрыгаешь выше!');
+  b.coins(7, 9, 2);
+  b.plat(15, 8, 3); b.coins(15, 7, 3);
+  b.plat(22, 5, 3); b.coins(22, 4, 3);
+  b.plat(29, 7, 2); b.coin(29, 6);
+  b.ground(34, 44); b.check(35); b.slime(38); b.hopper(41);
+  b.flyer(46, 3, 3);
+  b.plat(49, 7, 2); b.plat(55, 4, 2); b.coins(55, 3, 2);
+  b.ground(60, 68); b.spikes(63, 64); b.slime(67);
+  b.mover(70, 8, 3, 'x', 70, 78, 130);
+  b.flyer(75, 3, 3);
+  b.ground(83, 92); b.check(84); b.slime(87); b.hopper(90);
+  b.crumble(95, 7, 2); b.coins(95, 6, 2);
+  b.crumble(100, 5, 2); b.coins(100, 4, 2);
+  b.crumble(105, 7, 2); b.coins(105, 6, 2);
+  b.ground(109, 142); b.check(110); b.coins(112, 9, 2);
+  b.boss(126, 'meteor');
+  b.goal(137, 9, true);
 }
 
 const WORLDS = [
-  { name: 'Цветной садик', item: 'cube', itemGen: 'кубиков', critter: 'blob', critColor: '#b46cf0', song: 'w1', look: { walk: 'blob', hop: 'blob' }, build: L1, part: 'глазки', color: '#ff6b6b' },
-  { name: 'Фруктовый сад', item: 'fruit', itemGen: 'фруктов', critter: 'worm', critColor: '#7ccf3b', song: 'w2', look: { walk: 'beetle', shoot: 'beetle' }, build: L2, part: 'ушки', color: '#5fc84a' },
-  { name: 'Страна цифр', item: 'star', itemGen: 'звёздочек', critter: 'blob', critColor: '#ff7ab6', song: 'w3', look: { walk: 'blob', hop: 'zero' }, build: L3, part: 'носик', color: '#9b7bff',
+  { name: 'Цветной садик', item: 'cube', itemGen: 'кубиков', critColor: '#b46cf0', song: 'w1', look: { walk: 'blob', hop: 'blob' }, build: L1, part: 'глазки', color: '#ff6b6b' },
+  { name: 'Фруктовый сад', item: 'fruit', itemGen: 'фруктов', critColor: '#7ccf3b', song: 'w2', look: { walk: 'beetle', shoot: 'beetle' }, build: L2, part: 'ушки', color: '#5fc84a' },
+  { name: 'Страна цифр', item: 'star', itemGen: 'звёздочек', critColor: '#ff7ab6', song: 'w3', look: { walk: 'blob', hop: 'zero' }, build: L3, part: 'носик', color: '#9b7bff',
     seq: ['1', '2', '3', '4', '5'], seqSay: ['Один!', 'Два!', 'Три!', 'Четыре!', 'Пять!'],
     seqDone: 'Раз, два, три, четыре, пять! Дверь открыта!', seqHint: 'Собери все цифры!' },
-  { name: 'Город букв', item: 'candy', itemGen: 'конфет', critter: 'blob', critColor: '#26c6a6', song: 'w4', look: { walk: 'blob', fly: 'ink' }, build: L4, part: 'ножки', color: '#ffad3b',
+  { name: 'Город букв', item: 'candy', itemGen: 'конфет', critColor: '#26c6a6', song: 'w4', look: { walk: 'blob', fly: 'ink' }, build: L4, part: 'ножки', color: '#ffad3b',
     seq: ['М', 'И', 'Р'], seqSay: ['Буква Эм!', 'Буква И!', 'Буква Эр!'],
     seqDone: 'Эм, И, Эр. Мир! Это твоё имя!', seqHint: 'Собери буквы М, И, Р!' },
-  { name: 'Небо роботов', item: 'gear', itemGen: 'шестерёнок', critter: 'bot', critColor: '#b0bec5', song: 'w5', look: { walk: 'bot', fly: 'storm' }, build: L5, part: 'антенну-сердечко', color: '#4fc3f7', dbl: true }
+  { name: 'Небо роботов', item: 'gear', itemGen: 'шестерёнок', critColor: '#b0bec5', song: 'w5', look: { walk: 'bot', fly: 'storm' }, build: L5, part: 'антенну-сердечко', color: '#4fc3f7', dbl: true, dblSay: 'Бип помогает! Прыгай два раза!' },
+  { name: 'Снежная горка', item: 'flake', itemGen: 'снежинок', critColor: '#7fc8ff', song: 'w6', look: { walk: 'penguin', shoot: 'snowman', hop: 'blob' }, build: L6, part: 'шарфик', color: '#4fb3ff', ice: true },
+  { name: 'Морской берег', item: 'shell', itemGen: 'ракушек', critColor: '#ff7043', song: 'w7', look: { walk: 'crab' }, build: L7, part: 'ручки', color: '#26c6da' },
+  { name: 'Сладкая страна', item: 'donut', itemGen: 'пончиков', critColor: '#ff7ab6', song: 'w8', look: { walk: 'blob', hop: 'blob', fly: 'bee' }, build: L8, part: 'плащ супергероя', color: '#ff6fae' },
+  { name: 'Ночной лес', item: 'firefly', itemGen: 'светлячков', critColor: '#8d6e63', song: 'w9', look: { walk: 'beetle', fly: 'bat' }, build: L9, part: 'ракетные ботиночки', color: '#9575cd' },
+  { name: 'Космос', item: 'planet', itemGen: 'планеток', critColor: '#7ed957', song: 'w10', look: { walk: 'alien', hop: 'alien', fly: 'ufo' }, build: L10, part: 'корону', color: '#ffc93c', dbl: true, grav: 0.8, dblSay: 'Бип включил ракеты! Прыгай два раза!' }
 ];
 
 function buildLevel(wi) {
@@ -459,11 +663,21 @@ function buildLevel(wi) {
     plat(x, y, w) { for (let i = 0; i < w; i++) b.set(x + i, y, '='); },
     coin(x, y) { L.items.push({ x: x * T + T / 2, y: y * T + T / 2, k: L.items.length, got: false }); mark(x); },
     coins(x, y, n) { for (let i = 0; i < n; i++) b.coin(x + i, y); },
-    slime(x, y = 9) { L.crit.push({ kind: 'walk', x: x * T + 6, y: y * T + T - 30, w: 36, h: 30, vx: -45, face: -1, dead: false, t: Math.random() * 6 }); },
-    hopper(x, y = 9) { const by = y * T + T - 34; L.crit.push({ kind: 'hop', x: x * T + 6, y: by, baseY: by, w: 36, h: 34, vx: 0, vy: 0, jt: rand(0.3, 1.2), face: -1, dead: false, t: 0 }); },
+    slime(x, y = 9, o = {}) { const v = o.v ?? (DIFF.walk + DIFF.walkUp * wi); L.crit.push(Object.assign({ kind: 'walk', x: x * T + 6, y: y * T + T - 30, w: 36, h: 30, vx: -v, face: -1, dead: false, t: Math.random() * 6 }, o)); },
+    hedgehog(x, y = 9) { b.slime(x, y, { spiky: true, look: 'hedgehog', v: 50 }); },
+    hopper(x, y = 9) { const by = y * T + T - 34; L.crit.push({ kind: 'hop', x: x * T + 6, y: by, baseY: by, w: 36, h: 34, vx: 0, vy: 0, jt: rand(0.3, 1.2), jv: DIFF.hopV, every: DIFF.hopEvery, face: -1, dead: false, t: 0 }); },
+    // рыбка выпрыгивает из воды (ямы) до ряда top
+    fish(x, top = 6, delay = 0) {
+      const by = ROWS * T + 12, jv = Math.sqrt(2 * GRAV * 0.8 * (by - top * T));
+      L.crit.push({ kind: 'hop', look: 'fish', x: x * T + 6, y: by, baseY: by, w: 36, h: 34, vx: 0, vy: 0, jt: 0.4 + delay, jv, every: 2.1, face: -1, dead: false, t: 0 });
+    },
     flyer(x, y, range) { const fy = y * T + T / 2 - 15; L.crit.push({ kind: 'fly', x: x * T + 4, y: fy, x0: x * T + 4, y0: fy, range: range * T, w: 40, h: 30, vx: 0, face: -1, dropT: 1, dead: false, t: Math.random() * 6 }); },
     shooter(x, y = 9) { L.crit.push({ kind: 'shoot', x: x * T + 6, y: y * T + T - 30, w: 36, h: 30, vx: 0, face: -1, shotT: 1.2, dead: false, t: 0 }); },
-    boss(x) { L.boss = { x0: x * T, y0: 300, x: x * T, y: 300, w: 120, h: 90, hp: 3, inv: 0, state: 'idle', t: 0, ft: 0, st: 0, shotT: 1.5, trigger: (x - 10) * T, face: -1, say: null }; mark(x + 4); },
+    boss(x, kind = 'wind') { const hp = DIFF.bossHp[kind]; L.boss = { kind, x0: x * T, y0: 300, x: x * T, y: 300, w: 120, h: 90, hp, maxHp: hp, inv: 0, state: 'idle', t: 0, ft: 0, st: 0, shotT: 1.5, volley: 0, trigger: (x - 10) * T, face: -1, say: null }; mark(x + 4); },
+    // колючки вместо земли (ряд 10) — на них больно
+    spikes(a, z, y = 10) { for (let x = a; x <= z; x++) { b.set(x, y, '^'); for (let yy = y + 1; yy < ROWS; yy++) b.set(x, yy, '#'); } },
+    // печенька/льдинка: если постоять — крошится и падает, потом появляется снова
+    crumble(x, y, w) { L.movers.push({ x: x * T, y: y * T, y0: y * T, w: w * T, h: 16, axis: null, crumble: true, ct: 0, fall: false, vy: 0, gone: 0, dx: 0, dy: 0, wait: 0 }); mark(x + w); },
     spring(x, y = 9) { L.springs.push({ x: x * T + 6, y: y * T + T - 22, w: 36, h: 22, sq: 0 }); },
     mover(x, y, w, axis, from, to, speed) {
       L.movers.push({ x: x * T, y: y * T, w: w * T, h: 16, axis, a: from * T, b: to * T, speed, dir: Math.sign(to - from), wait: 0, dx: 0, dy: 0 });
@@ -477,7 +691,7 @@ function buildLevel(wi) {
     sign(x, text, y = 9) { L.signs.push({ x: x * T + T / 2, y: (y + 1) * T, text }); }
   };
   WORLDS[wi].build(b);
-  for (const c of L.crit) c.look = WORLDS[wi].look[c.kind] || 'blob';
+  for (const c of L.crit) c.look = c.look || WORLDS[wi].look[c.kind] || 'blob';
   L.w = maxX + 1;
   for (const row of G) for (let x = 0; x < L.w; x++) if (row[x] === undefined) row[x] = ' ';
   return L;
@@ -487,7 +701,7 @@ function buildLevel(wi) {
 const game = {
   state: 'title', t: 0, wi: 0, L: null, p: null, cam: 0, fx: [], bubble: null, banner: 0,
   doorOpen: true, doorT: 1, count: 0, total: 0, seqGot: 0, cp: null, winT: 0, newPart: false,
-  mapSel: 0, introPage: 0, pageT: 0, bip: { x: 0, y: 0 }, doorMsgCd: 0, fwT: 0, resetT: 0
+  mapSel: 0, introPage: 0, pageT: 0, bip: { x: 0, y: 0 }, doorMsgCd: 0, spikyMsgCd: 0, fwT: 0, resetT: 0, falls: 0
 };
 
 function tileAt(tx, ty) {
@@ -496,7 +710,7 @@ function tileAt(tx, ty) {
   if (ty < 0 || ty >= ROWS) return ' ';
   return L.grid[ty][tx];
 }
-function isSolid(tx, ty) { const c = tileAt(tx, ty); return c === '#' || (c === 'D' && !game.doorOpen); }
+function isSolid(tx, ty) { const c = tileAt(tx, ty); return c === '#' || c === '^' || (c === 'D' && !game.doorOpen); }
 
 function newPlayer(x, y) {
   return { x: x - 14, y: y - 60, w: 28, h: 60, vx: 0, vy: 0, face: 1, ground: false, coyote: 0, buf: 0,
@@ -521,7 +735,7 @@ function startLevel(wi) {
   Voice.say(`Уровень ${wi + 1}. ${WORLDS[wi].name}!`);
   if (WORLDS[wi].dbl) {
     setTimeout(() => {
-      if (game.state === 'play' && game.wi === wi) say('Бип помогает! Прыгай два раза!', true, 3.5);
+      if (game.state === 'play' && game.wi === wi) say(WORLDS[wi].dblSay, true, 3.5);
     }, 2600);
   } else if (WORLDS[wi].seq) {
     setTimeout(() => {
@@ -765,11 +979,57 @@ function drawShot(sh, t) {
     ctx.stroke();
     ctx.strokeStyle = 'rgba(120,180,255,0.7)'; ctx.lineWidth = 2;
     circle(0, 0, 16); ctx.stroke();
+  } else if (sh.type === 'snow') {
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#9ec7e8'; ctx.lineWidth = 2;
+    circle(0, 0, 9); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(160,200,240,0.6)'; circle(3, 3, 3); ctx.fill();
+  } else if (sh.type === 'beam') {
+    ctx.shadowColor = '#7dff6a'; ctx.shadowBlur = 12;
+    ctx.fillStyle = '#9dff8a'; roundRect(-5, -12, 10, 22, 5); ctx.fill();
+    ctx.fillStyle = '#fff'; roundRect(-2, -9, 4, 16, 2); ctx.fill();
+  } else if (sh.type === 'fire') {
+    ctx.rotate(sh.rot);
+    ctx.shadowColor = '#ff9f1a'; ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ff7a1a'; starPath(16, 9, 6); ctx.fill();
+    ctx.fillStyle = '#ffe14a'; circle(0, 0, 8); ctx.fill();
+  } else if (sh.type === 'rock') {
+    ctx.rotate(sh.rot * 0.5);
+    ctx.fillStyle = 'rgba(255,160,60,0.6)'; ctx.beginPath(); ctx.moveTo(-8, -6); ctx.lineTo(0, -28); ctx.lineTo(8, -6); ctx.fill();
+    ctx.fillStyle = '#8d7a9a'; ctx.strokeStyle = '#4a3a5a'; ctx.lineWidth = 2;
+    ctx.beginPath(); for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2, r = 11 + (i % 2) * 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#6d5a7a'; circle(-3, -2, 3); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawMeteor(b, t) {
+  const angry = b.state !== 'sorry', flash = b.inv > 0 && Math.floor(t * 14) % 2;
+  ctx.save(); ctx.translate(b.x, b.y);
+  if (b.state === 'sorry') ctx.globalAlpha = clamp(1 - (b.st - 4) / 3, 0, 1);
+  // огненный хвост
+  for (let i = 5; i >= 0; i--) {
+    const k = i / 5, wob = Math.sin(t * 9 + i) * 6;
+    ctx.fillStyle = angry ? `rgba(255,${120 + i * 20},40,${0.55 - k * 0.3})` : `rgba(255,220,140,${0.4 - k * 0.25})`;
+    circle(-b.face * (40 + i * 22), -10 - i * 10 + wob, 38 - i * 4); ctx.fill();
+  }
+  const r = 52;
+  ctx.fillStyle = flash ? '#ffffff' : angry ? '#8d7a9a' : '#c7b8d4'; ctx.strokeStyle = '#4a3a5a'; ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2 + 0.1, rr = r + (i % 3 ? 0 : 5) + Math.sin(i * 2.3) * 3; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(70,50,90,0.35)';
+  for (const [cx2, cy2, cr] of [[-28, -26, 9], [30, 20, 11], [-22, 30, 7], [24, -32, 6]]) { circle(cx2, cy2, cr); ctx.fill(); }
+  ctx.fillStyle = 'rgba(255,130,160,0.6)'; circle(-30, 14, 10); ctx.fill(); circle(30, 14, 10); ctx.fill();
+  angryEyes(-16, 16, -8, 11, b.face, angry);
+  if (angry) {
+    ctx.strokeStyle = '#2a1a3a'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(b.face * 4, 24, 10, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#2a1a3a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 14, 11, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   }
   ctx.restore();
 }
 function drawBoss(b, t) {
   if (b.state === 'sorry' && b.st > 7) return;
+  if (b.kind === 'meteor') { drawMeteor(b, t); drawBossHp(b); return; }
   const flash = b.inv > 0 && Math.floor(t * 14) % 2;
   const angry = b.state !== 'sorry';
   ctx.save(); ctx.translate(b.x, b.y);
@@ -789,7 +1049,11 @@ function drawBoss(b, t) {
     ctx.strokeStyle = '#3a2a4a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 14, 10, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   }
   ctx.restore();
-  if (b.state === 'fight') for (let i = 0; i < 3; i++) drawHeart(b.x - 30 + i * 30, b.y - 78, 1.2, i < b.hp ? '#ff3d6e' : 'rgba(255,255,255,0.6)');
+  drawBossHp(b);
+}
+function drawBossHp(b) {
+  if (b.state !== 'fight') return;
+  for (let i = 0; i < b.maxHp; i++) drawHeart(b.x - (b.maxHp - 1) * 14 + i * 28, b.y - 82, 1.2, i < b.hp ? '#ff3d6e' : 'rgba(255,255,255,0.6)');
 }
 
 function drawHero(x, y, face, o = {}) {
@@ -955,9 +1219,10 @@ function drawYas(x, y, face, o = {}) {
   ctx.restore();
 }
 
-// Робо-Бип. parts — сколько деталек собрано (0..5).
-// Порядок: 0 глазки, 1 ушки, 2 носик, 3 ножки, 4 антенна.
-const PART_OFF = [[0, -10], [0, -46], [0, 9], [0, 31], [0, -50]];
+// Робо-Бип. parts — сколько деталек собрано (0..10).
+// Порядок: 0 глазки, 1 ушки, 2 носик, 3 ножки, 4 антенна,
+// супер-детальки: 5 шарфик, 6 ручки, 7 плащ, 8 ракетные ботиночки, 9 корона.
+const PART_OFF = [[0, -10], [0, -46], [0, 9], [0, 31], [0, -50], [0, 26], [0, 10], [0, 6], [0, 48], [0, -37]];
 function drawBip(x, y, s, parts, t, opt = {}) {
   ctx.save();
   ctx.translate(x, y); ctx.scale(s, s);
@@ -970,6 +1235,19 @@ function drawBip(x, y, s, parts, t, opt = {}) {
   const wig = Math.sin(t * 6) * 0.08;
   const ORANGE = '#ff9f1a', ORANGE_D = '#c76a00';
   const ghostStyle = () => { ctx.setLineDash([4, 4]); ctx.strokeStyle = opt.ghostColor || 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; };
+  const ghost2 = ghost && parts >= 5; // контуры супер-деталек — только во второй части
+  // плащ (за спиной)
+  const capePath = () => {
+    const w = Math.sin(t * 4) * 3;
+    ctx.beginPath(); ctx.moveTo(-18, -26); ctx.lineTo(-36 - w, 40);
+    ctx.quadraticCurveTo(-18, 34 + w, 0, 41); ctx.quadraticCurveTo(18, 34 - w, 36 + w, 40);
+    ctx.lineTo(18, -26); ctx.closePath();
+  };
+  if (has(7)) {
+    capePath(); ctx.fillStyle = '#e53935'; ctx.strokeStyle = '#9a1b1b'; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.save(); ctx.translate(-29, 30); starPath(5, 2.2); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.translate(29, 30); starPath(5, 2.2); ctx.fill(); ctx.restore();
+  } else if (ghost2) { ghostStyle(); capePath(); ctx.stroke(); ctx.setLineDash([]); }
 
   // антенна
   if (has(4)) {
@@ -1000,6 +1278,16 @@ function drawBip(x, y, s, parts, t, opt = {}) {
     roundRect(-22, 24, 16, 13, 3); ctx.fill(); ctx.stroke();
     roundRect(6, 24, 16, 13, 3); ctx.fill(); ctx.stroke();
   } else if (ghost) { ghostStyle(); roundRect(-22, 24, 16, 13, 3); ctx.stroke(); roundRect(6, 24, 16, 13, 3); ctx.stroke(); ctx.setLineDash([]); }
+  // ракетные ботиночки
+  if (has(8)) {
+    for (const lx2 of [-14, 14]) {
+      const fl = 12 + Math.sin(t * 31 + lx2) * 4;
+      ctx.fillStyle = '#ff7a1a'; ctx.beginPath(); ctx.moveTo(lx2 - 6, 43); ctx.lineTo(lx2, 43 + fl); ctx.lineTo(lx2 + 6, 43); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffe14a'; ctx.beginPath(); ctx.moveTo(lx2 - 3, 43); ctx.lineTo(lx2, 43 + fl * 0.6); ctx.lineTo(lx2 + 3, 43); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#90a4ae'; ctx.strokeStyle = '#546e7a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(lx2 - 6, 37); ctx.lineTo(lx2 + 6, 37); ctx.lineTo(lx2 + 4, 44); ctx.lineTo(lx2 - 4, 44); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  } else if (ghost2) { ghostStyle(); for (const lx2 of [-14, 14]) { ctx.beginPath(); ctx.moveTo(lx2 - 6, 37); ctx.lineTo(lx2 + 6, 37); ctx.lineTo(lx2, 54); ctx.closePath(); ctx.stroke(); } ctx.setLineDash([]); }
   // корпус
   if (showBody) {
     ctx.fillStyle = '#8dc63f'; ctx.strokeStyle = '#4f7f1f'; ctx.lineWidth = 3;
@@ -1031,6 +1319,35 @@ function drawBip(x, y, s, parts, t, opt = {}) {
     ctx.strokeStyle = '#2f4f12'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(0, 15, 5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   }
+  // шарфик
+  const scarfTail = () => { ctx.save(); ctx.translate(16, 28); ctx.rotate(-0.25 + Math.sin(t * 5) * 0.18); roundRect(-4, 0, 10, 20, 3); ctx.restore(); };
+  if (has(5)) {
+    ctx.fillStyle = '#e53935'; ctx.strokeStyle = '#9a1b1b'; ctx.lineWidth = 2;
+    scarfTail(); ctx.fill(); ctx.stroke();
+    roundRect(-28, 22, 56, 9, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    for (const sx of [-20, -8, 4]) ctx.fillRect(sx, 23, 5, 7);
+  } else if (ghost2) { ghostStyle(); scarfTail(); ctx.stroke(); roundRect(-28, 22, 56, 9, 4); ctx.stroke(); ctx.setLineDash([]); }
+  // ручки
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.translate(side * 25, -3); ctx.rotate(-side * (0.55 + (has(6) ? Math.sin(t * 4 + side) * 0.15 : 0)));
+    if (has(6)) {
+      ctx.fillStyle = ORANGE; ctx.strokeStyle = ORANGE_D; ctx.lineWidth = 2.5;
+      roundRect(-4, 0, 8, 20, 3); ctx.fill(); ctx.stroke();
+      circle(0, 24, 6); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#d97800'; circle(0, 6, 2); ctx.fill();
+    } else if (ghost2) { ghostStyle(); roundRect(-4, 0, 8, 20, 3); ctx.stroke(); circle(0, 24, 6); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.restore();
+  }
+  // корона
+  const crownPath = () => { ctx.beginPath(); for (const [cx2, cy2] of [[-12, -28], [-12, -41], [-6, -35], [0, -46], [6, -35], [12, -41], [12, -28]]) ctx.lineTo(cx2, cy2); ctx.closePath(); };
+  if (has(9)) {
+    ctx.save(); ctx.shadowColor = '#ffe066'; ctx.shadowBlur = 10;
+    crownPath(); ctx.fillStyle = '#ffc93c'; ctx.fill(); ctx.restore();
+    crownPath(); ctx.strokeStyle = '#c98d00'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#ff3d6e'; circle(0, -33, 2.8); ctx.fill();
+    ctx.fillStyle = '#4fc3f7'; circle(-7, -31, 2); ctx.fill(); circle(7, -31, 2); ctx.fill();
+  } else if (ghost2) { ghostStyle(); crownPath(); ctx.stroke(); ctx.setLineDash([]); }
   ctx.restore();
 }
 
@@ -1082,6 +1399,40 @@ function drawItem(type, x, y, t, k, s = 1) {
     ctx.fillStyle = '#ffc93c'; ctx.strokeStyle = '#c98d00'; ctx.lineWidth = 2;
     gearPath(14, 8); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#fff6d8'; circle(0, 0, 4.5); ctx.fill(); ctx.stroke();
+  } else if (type === 'flake') {
+    ctx.rotate(t * 0.8 + k);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+    ctx.shadowColor = '#7fc8ff'; ctx.shadowBlur = 8;
+    for (let i = 0; i < 6; i++) {
+      ctx.rotate(Math.PI / 3);
+      line(0, 0, 0, -14); line(0, -8, -5, -12); line(0, -8, 5, -12);
+    }
+  } else if (type === 'shell') {
+    ctx.rotate(Math.sin(t * 2 + k) * 0.15);
+    ctx.fillStyle = k % 2 ? '#ffb3c6' : '#ffd8a8'; ctx.strokeStyle = '#d47a8a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-4, 11); ctx.lineTo(-14, -2); ctx.quadraticCurveTo(0, -20, 14, -2); ctx.lineTo(4, 11); ctx.closePath(); ctx.fill(); ctx.stroke();
+    for (const a of [-0.9, -0.45, 0, 0.45, 0.9]) line(0, 10, Math.sin(a) * 13, 10 - Math.cos(a) * 20);
+    roundRect(-5, 8, 10, 5, 2); ctx.fill(); ctx.stroke();
+  } else if (type === 'donut') {
+    ctx.rotate(Math.sin(t * 2 + k) * 0.2);
+    ctx.strokeStyle = '#e0a060'; ctx.lineWidth = 10; circle(0, 0, 9.5); ctx.stroke();
+    ctx.strokeStyle = k % 2 ? '#ff9bd2' : '#8d5a3a'; ctx.lineWidth = 7.5; circle(0, -1, 9.5); ctx.stroke();
+    for (let i = 0; i < 6; i++) { ctx.fillStyle = CONF[(i + k) % CONF.length]; ctx.save(); ctx.rotate(i * 1.05); ctx.fillRect(7, -1, 4, 2); ctx.restore(); }
+  } else if (type === 'firefly') {
+    const glow = 0.6 + Math.sin(t * 5 + k) * 0.4;
+    ctx.fillStyle = `rgba(255,240,120,${0.35 * glow})`; circle(0, 3, 16); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    const fl = Math.sin(t * 30 + k) * 0.4;
+    ctx.beginPath(); ctx.ellipse(-6, -6, 7, 4, -0.6 - fl, 0, Math.PI * 2); ctx.ellipse(6, -6, 7, 4, 0.6 + fl, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4a3a2a'; circle(0, -4, 5); ctx.fill();
+    ctx.fillStyle = `rgb(255,${200 + glow * 55},80)`; circle(0, 5, 6); ctx.fill();
+  } else if (type === 'planet') {
+    const c = ['#ff7a5a', '#4fc3f7', '#b388ff', '#7ed957'][k % 4];
+    ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 0, 18, 6, -0.35, Math.PI, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = c; circle(0, 0, 11); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; circle(-4, -4, 3.5); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 0, 18, 6, -0.35, 0, Math.PI); ctx.stroke();
   }
   ctx.restore();
 }
@@ -1167,6 +1518,100 @@ function drawCritter(c, type, color, t) {
     ctx.fillStyle = '#5ef0ff'; circle(d * 4, -20.5 + bob, 2.6); ctx.fill();
     ctx.strokeStyle = '#78909c'; line(0, -29 + bob, 0, -36 + bob);
     ctx.fillStyle = Math.sin(c.t * 6) > 0 ? '#ff5d73' : '#ffd23f'; circle(0, -37 + bob, 3); ctx.fill();
+  } else if (type === 'penguin') {
+    const w = Math.sin(c.t * 12) * 0.12;
+    ctx.rotate(w);
+    ctx.fillStyle = '#ff9f1a'; ctx.beginPath(); ctx.ellipse(-6, -1, 6, 3, 0, 0, Math.PI * 2); ctx.ellipse(6, -1, 6, 3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#263248'; ctx.beginPath(); ctx.ellipse(0, -16, 15, 17, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(d * 3, -13, 10, 13, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#263248'; ctx.beginPath(); ctx.ellipse(-d * 13, -14, 4, 10, d * 0.4, 0, Math.PI * 2); ctx.fill();
+    angryEyes(d * 0, d * 8, -22, 3.6, d, true);
+    ctx.fillStyle = '#ff9f1a'; ctx.beginPath(); ctx.moveTo(d * 4, -17); ctx.lineTo(d * 13, -15); ctx.lineTo(d * 4, -13); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e53935'; ctx.fillRect(-12, -6, 24, 4);
+  } else if (type === 'snowman') {
+    const th = c.throwT > 0 ? -3 : 0;
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#9ec7e8'; ctx.lineWidth = 2;
+    circle(0, -12, 13); ctx.fill(); ctx.stroke();
+    circle(0, -32 + th, 10); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5d4037'; ctx.fillRect(-9, -46 + th, 18, 4); ctx.fillRect(-6, -54 + th, 12, 9);
+    angryEyes(-4, 4, -34 + th, 3, d, true);
+    ctx.fillStyle = '#ff7a1a'; ctx.beginPath(); ctx.moveTo(d * 2, -31 + th); ctx.lineTo(d * 11, -29 + th); ctx.lineTo(d * 2, -27 + th); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#37474f'; circle(0, -15, 2); ctx.fill(); circle(0, -8, 2); ctx.fill();
+    ctx.strokeStyle = '#6d4c41'; ctx.lineWidth = 2.5; line(d * 10, -20, d * 20, -28 + th * 3);
+  } else if (type === 'crab') {
+    const st = Math.sin(c.t * 14) * 3;
+    ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    for (const sd of [-1, 1]) for (let i = 0; i < 3; i++) line(sd * (6 + i * 4), -6, sd * (14 + i * 4), (i % 2 ? st : -st) * 0.4);
+    ctx.fillStyle = c.color || '#ff7043'; ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, -12, 17, 11, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (const sd of [-1, 1]) {
+      ctx.save(); ctx.translate(sd * 18, -22); ctx.rotate(sd * Math.sin(c.t * 6) * 0.3);
+      ctx.beginPath(); ctx.arc(0, 0, 7, sd > 0 ? -2.4 : -0.7, sd > 0 ? 2.4 : 3.8, sd < 0); ctx.lineTo(0, 0); ctx.closePath();
+      ctx.fillStyle = '#ff7043'; ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+    ctx.strokeStyle = '#c0392b'; line(-5, -20, -6, -28); line(5, -20, 6, -28);
+    ctx.fillStyle = '#fff'; circle(-6, -30, 4); ctx.fill(); circle(6, -30, 4); ctx.fill();
+    ctx.fillStyle = '#222'; circle(-6 + d * 1.5, -30, 2); ctx.fill(); circle(6 + d * 1.5, -30, 2); ctx.fill();
+    ctx.strokeStyle = '#7a1f12'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(0, -10, 4, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke();
+  } else if (type === 'fish') {
+    ctx.translate(0, -17); ctx.rotate(c.vy < 0 ? 0 : Math.PI);
+    ctx.fillStyle = '#ffb300'; ctx.strokeStyle = '#c77800'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, 12); ctx.lineTo(-11, 24); ctx.lineTo(11, 24); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -2, 13, 17, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff7043'; for (const yy of [2, 9]) { ctx.beginPath(); ctx.ellipse(0, yy, 10, 2.5, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#fff'; circle(-5, -9, 4); ctx.fill(); circle(5, -9, 4); ctx.fill();
+    ctx.fillStyle = '#222'; circle(-5, -10, 2); ctx.fill(); circle(5, -10, 2); ctx.fill();
+    ctx.fillStyle = '#7a3d00'; circle(0, -17, 3); ctx.fill();
+  } else if (type === 'bee') {
+    const flap = Math.sin(c.t * 30) * 0.6;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.strokeStyle = '#90a4ae'; ctx.lineWidth = 1.2;
+    for (const sd of [-1, 1]) { ctx.save(); ctx.translate(sd * 4, -28); ctx.rotate(sd * (0.5 + flap)); ctx.beginPath(); ctx.ellipse(0, -7, 6, 10, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore(); }
+    ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, -16, 17, 12, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2a1a'; ctx.fillRect(-5, -27, 5, 22); ctx.fillRect(4, -26, 4, 20);
+    ctx.beginPath(); ctx.moveTo(-d * 17, -16); ctx.lineTo(-d * 24, -15); ctx.lineTo(-d * 16, -12); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd23f'; circle(d * 13, -18, 7); ctx.fill(); ctx.stroke();
+    angryEyes(d * 11, d * 16, -19, 2.6, d, true);
+  } else if (type === 'hedgehog') {
+    ctx.fillStyle = '#6d4c41';
+    ctx.beginPath(); ctx.moveTo(-18, -2);
+    for (let i = 0; i <= 8; i++) { const a = Math.PI + i / 8 * Math.PI, r = i % 2 ? 16 : 26; ctx.lineTo(-d * 2 + Math.cos(a) * r, -6 + Math.sin(a) * r); }
+    ctx.lineTo(16, -2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#a1887f'; ctx.beginPath(); ctx.ellipse(-d * 2, -8, 15, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffcc99'; ctx.beginPath(); ctx.ellipse(d * 13, -8, 9, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#222'; circle(d * 21, -9, 2.5); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(d * 13, -11, 3); ctx.fill(); ctx.fillStyle = '#222'; circle(d * 14, -11, 1.6); ctx.fill();
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1.6; line(d * 10, -15, d * 16, -14);
+  } else if (type === 'bat') {
+    const flap = Math.sin(c.t * 14);
+    ctx.fillStyle = '#4a3a6a';
+    for (const sd of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(sd * 8, -18); ctx.quadraticCurveTo(sd * 22, -30 - flap * 10, sd * 26, -12 - flap * 6);
+      ctx.quadraticCurveTo(sd * 18, -14, sd * 14, -8); ctx.quadraticCurveTo(sd * 10, -12, sd * 6, -8); ctx.closePath(); ctx.fill();
+    }
+    circle(0, -15, 11); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-8, -22); ctx.lineTo(-6, -32); ctx.lineTo(-2, -24); ctx.moveTo(8, -22); ctx.lineTo(6, -32); ctx.lineTo(2, -24); ctx.fill();
+    ctx.fillStyle = '#ffd23f'; circle(-4, -16, 3); ctx.fill(); circle(4, -16, 3); ctx.fill();
+    ctx.fillStyle = '#222'; circle(-4 + d, -16, 1.5); ctx.fill(); circle(4 + d, -16, 1.5); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-3, -9); ctx.lineTo(-1.5, -6); ctx.lineTo(0, -9); ctx.fill();
+  } else if (type === 'alien') {
+    const air = c.kind === 'hop' && c.y < c.baseY - 1;
+    const sq = air ? -0.1 : Math.sin(c.t * 8) * 0.06;
+    ctx.scale(1 - sq, 1 + sq);
+    ctx.fillStyle = c.kind === 'hop' ? '#b388ff' : color; ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-17, 0); ctx.quadraticCurveTo(-19, -30, 0, -30); ctx.quadraticCurveTo(19, -30, 17, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 2.5; line(-6, -29, -10, -40); line(6, -29, 10, -40);
+    ctx.fillStyle = '#ffd23f'; circle(-10, -41, 3.5); ctx.fill(); circle(10, -41, 3.5); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(d * 2, -17, 8); ctx.fill();
+    ctx.fillStyle = '#222'; circle(d * 5, -17, 4); ctx.fill();
+    ctx.strokeStyle = '#2a1a3a'; ctx.lineWidth = 2.2; line(d * 2 - 8, -27, d * 2 + 7, -24);
+  } else if (type === 'ufo') {
+    ctx.fillStyle = 'rgba(160,240,255,0.7)'; ctx.beginPath(); ctx.ellipse(0, -20, 12, 11, 0, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = '#7ed957'; circle(0, -21, 5); ctx.fill();
+    ctx.fillStyle = '#222'; circle(d * 2, -22, 1.8); ctx.fill();
+    ctx.fillStyle = '#90a4ae'; ctx.strokeStyle = '#546e7a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, -14, 24, 8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let i = -2; i <= 2; i++) { ctx.fillStyle = Math.sin(c.t * 8 + i) > 0 ? '#ffd23f' : '#ff5d73'; circle(i * 9, -13, 2.4); ctx.fill(); }
   }
   ctx.restore();
 }
@@ -1389,7 +1834,240 @@ const THEMES = [
       circle(x + 10, y + 8, 11); ctx.fill(); circle(x + 26, y + 4, 13); ctx.fill(); circle(x + 40, y + 9, 10); ctx.fill();
     },
     fog: 'rgba(255,255,255,'
+  },
+  { // 6. Снежная горка
+    bg(cam, t) {
+      vgrad('#9fd6ff', '#eef8ff');
+      const off = -(cam * 0.12) % 700;
+      for (let i = -1; i < 3; i++) {
+        const px = off + i * 700;
+        for (const [mx, mh, mw] of [[80, 230, 260], [330, 290, 320], [560, 200, 240]]) {
+          ctx.fillStyle = '#b7c9e8'; ctx.beginPath(); ctx.moveTo(px + mx - mw / 2, 420); ctx.lineTo(px + mx, 420 - mh); ctx.lineTo(px + mx + mw / 2, 420); ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(px + mx - mw * 0.14, 420 - mh * 0.72); ctx.lineTo(px + mx, 420 - mh); ctx.lineTo(px + mx + mw * 0.14, 420 - mh * 0.72);
+          ctx.lineTo(px + mx + mw * 0.05, 420 - mh * 0.66); ctx.lineTo(px + mx - mw * 0.04, 420 - mh * 0.74); ctx.closePath(); ctx.fill();
+        }
+      }
+      hills(cam * 0.25, 410, 20, 0.007, '#ffffff');
+      const off2 = -(cam * 0.45) % 260;
+      for (let i = -1; i < 5; i++) {
+        const px = off2 + i * 260 + 60;
+        for (let k = 0; k < 3; k++) {
+          ctx.fillStyle = '#2e7d5b'; ctx.beginPath(); ctx.moveTo(px - 34 + k * 7, 430 - k * 34); ctx.lineTo(px, 380 - k * 34); ctx.lineTo(px + 34 - k * 7, 430 - k * 34); ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(px - 12 + k * 2, 395 - k * 34); ctx.lineTo(px, 380 - k * 34); ctx.lineTo(px + 12 - k * 2, 395 - k * 34); ctx.fill();
+        }
+        ctx.fillStyle = '#6d4c41'; ctx.fillRect(px - 5, 430, 10, 20);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      for (let i = 0; i < 70; i++) {
+        const sx = ((hash(i, 11) * 1200 - cam * 0.3 + Math.sin(t + i) * 20) % 1000 + 1000) % 1000;
+        const sy = ((hash(i, 12) * 600 + t * (30 + hash(i, 13) * 40)) % 600) - 30;
+        circle(sx, sy, 1.5 + hash(i, 14) * 2.5); ctx.fill();
+      }
+      // ледяная вода в ямах
+      ctx.fillStyle = '#4b8fd0'; ctx.fillRect(0, 466, W, H - 466);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      for (let i = 0; i < 8; i++) ctx.fillRect(((i * 137 - cam * 0.9) % 1000 + 1000) % 1000, 478 + (i % 3) * 14, 26, 3);
+    },
+    solid(x, y, tx, ty, top) {
+      ctx.fillStyle = '#9fd3f5'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#c6e8ff'; roundRect(x + 3, y + 3, T - 6, T - 6, 6); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2;
+      line(x + 10 + hash(tx, ty) * 10, y + 12, x + 22 + hash(tx, ty) * 10, y + 24);
+      if (ty >= 11) { ctx.fillStyle = 'rgba(40,80,140,0.15)'; ctx.fillRect(x, y, T, T); }
+      if (top) {
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y - 2, T, 12);
+        for (let i = 0; i < 4; i++) { circle(x + 6 + i * 12, y + 10, 6); ctx.fill(); }
+        ctx.fillStyle = '#e3f2ff'; ctx.fillRect(x, y + 8, T, 2);
+      }
+    },
+    plat(x, y, tx, ty, le, re) {
+      ctx.fillStyle = '#a8dcff'; roundRect(x, y + 3, T, 12, 4); ctx.fill();
+      ctx.fillStyle = '#fff'; roundRect(x, y, T, 7, 3); ctx.fill();
+      ctx.fillStyle = '#cfefff';
+      for (const ix of [10, 30]) { ctx.beginPath(); ctx.moveTo(x + ix, y + 14); ctx.lineTo(x + ix + 3, y + 24); ctx.lineTo(x + ix + 6, y + 14); ctx.fill(); }
+    },
+    fog: 'rgba(200,230,255,', spike: '#e3f6ff', crumble: ['#d4f0ff', '#7fb8e0']
+  },
+  { // 7. Морской берег
+    bg(cam, t) {
+      vgrad('#7fd3ff', '#fff3d6');
+      ctx.fillStyle = '#fff59d'; circle(180, 90, 44); ctx.fill();
+      for (let i = 0; i < 5; i++) bgCloud(((i * 270 - cam * 0.08 + t * 10) % 1350 + 1350) % 1350 - 150, 60 + (i % 3) * 35, 0.8);
+      ctx.fillStyle = '#4fc3e8'; ctx.fillRect(0, 300, W, H - 300);
+      ctx.fillStyle = '#2fa5d8'; ctx.fillRect(0, 360, W, H - 360);
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 12; i++) {
+        const wx = ((i * 97 - cam * 0.15 + t * 15) % 1000 + 1000) % 1000, wy = 315 + (i % 4) * 14;
+        ctx.beginPath(); ctx.arc(wx, wy, 10, 1.1 * Math.PI, 1.9 * Math.PI); ctx.stroke();
+      }
+      const bx = ((600 - cam * 0.1 + t * 12) % 1300 + 1300) % 1300 - 150;
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(bx, 300); ctx.lineTo(bx, 250); ctx.lineTo(bx + 34, 296); ctx.fill();
+      ctx.fillStyle = '#e53935'; ctx.beginPath(); ctx.moveTo(bx - 30, 300); ctx.lineTo(bx + 40, 300); ctx.lineTo(bx + 30, 312); ctx.lineTo(bx - 22, 312); ctx.fill();
+      const off = -(cam * 0.45) % 420;
+      for (let i = -1; i < 4; i++) {
+        const px = off + i * 420 + 100;
+        ctx.strokeStyle = '#8d6e63'; ctx.lineWidth = 12; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(px, 470); ctx.quadraticCurveTo(px - 10, 380, px + 20, 300); ctx.stroke();
+        ctx.fillStyle = '#43a047';
+        for (let k = 0; k < 5; k++) {
+          ctx.save(); ctx.translate(px + 20, 300); ctx.rotate(-2.6 + k * 0.9 + Math.sin(t * 1.5 + k) * 0.05);
+          ctx.beginPath(); ctx.ellipse(34, 0, 36, 9, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        }
+      }
+      // вода в ямах
+      ctx.fillStyle = '#1e88c8'; ctx.fillRect(0, 462, W, H - 462);
+      ctx.fillStyle = '#5ec8f0';
+      for (let x = -40; x < W + 40; x += 40) { const xx = x - ((t * 30) % 40); ctx.beginPath(); ctx.arc(xx + 20, 464, 20, Math.PI, 0); ctx.fill(); }
+    },
+    solid(x, y, tx, ty, top) {
+      ctx.fillStyle = '#f0cf86'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#dcb468';
+      circle(x + 8 + hash(tx, ty) * 30, y + 16 + hash(ty, tx) * 22, 2.5); ctx.fill();
+      circle(x + 34 - hash(tx, ty) * 12, y + 34, 2); ctx.fill();
+      if (ty >= 11) { ctx.fillStyle = 'rgba(120,80,20,0.12)'; ctx.fillRect(x, y, T, T); }
+      if (top) {
+        ctx.fillStyle = '#ffe6a8'; ctx.fillRect(x, y, T, 9);
+        ctx.fillStyle = '#ffffff'; for (let i = 0; i < 3; i++) { circle(x + 8 + i * 16, y + 3, 2); ctx.fill(); }
+      }
+    },
+    plat(x, y, tx, ty, le, re) {
+      ctx.fillStyle = '#a1693c'; ctx.fillRect(x, y, T, 13);
+      ctx.fillStyle = '#c48a52'; ctx.fillRect(x, y, T, 4);
+      ctx.strokeStyle = '#6d4223'; ctx.lineWidth = 1.5; line(x + T - 1, y, x + T - 1, y + 13);
+      ctx.fillStyle = '#6d4223'; circle(x + 6, y + 8, 1.6); ctx.fill(); circle(x + T - 7, y + 8, 1.6); ctx.fill();
+    },
+    fog: 'rgba(30,120,200,', spike: '#f5f5f5', crumble: ['#f0cf86', '#b98a3a']
+  },
+  { // 8. Сладкая страна
+    bg(cam, t) {
+      vgrad('#ffd0ea', '#fff4d6');
+      for (let i = 0; i < 5; i++) bgCloud(((i * 260 - cam * 0.08 + t * 8) % 1300 + 1300) % 1300 - 150, 60 + (i % 3) * 40, 0.8, '#fff8fc');
+      hills(cam * 0.2, 340, 30, 0.006, '#ffb3d9');
+      hills(cam * 0.2 + 200, 352, 26, 0.006, '#fff0f8');
+      const off = -(cam * 0.42) % 320;
+      for (let i = -1; i < 5; i++) {
+        const px = off + i * 320 + 90;
+        ctx.fillStyle = '#fff'; ctx.fillRect(px - 4, 310, 8, 140);
+        ctx.fillStyle = CUBE[(i + 20) % 6]; circle(px, 300, 36); ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.beginPath();
+        for (let a = 0; a < 14; a += 0.3) ctx.lineTo(px + Math.cos(a + t * 0.5) * a * 2.3, 300 + Math.sin(a + t * 0.5) * a * 2.3);
+        ctx.stroke();
+        const cx2 = px + 160;
+        ctx.lineCap = 'round'; ctx.lineWidth = 12; ctx.strokeStyle = '#fff';
+        ctx.beginPath(); ctx.moveTo(cx2, 450); ctx.lineTo(cx2, 380); ctx.arc(cx2 + 18, 380, 18, Math.PI, 0); ctx.stroke();
+        ctx.strokeStyle = '#ff4f6e'; ctx.lineWidth = 12; ctx.setLineDash([10, 12]);
+        ctx.beginPath(); ctx.moveTo(cx2, 450); ctx.lineTo(cx2, 380); ctx.arc(cx2 + 18, 380, 18, Math.PI, 0); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      hills(cam * 0.35, 430, 14, 0.012, '#ffd6ea');
+      // ягодный кисель в ямах
+      ctx.fillStyle = '#d94f8f'; ctx.fillRect(0, 466, W, H - 466);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      for (let i = 0; i < 8; i++) { circle(((i * 131 - cam * 0.9 + t * 10) % 1000 + 1000) % 1000, 484 + (i % 3) * 12, 4); ctx.fill(); }
+    },
+    solid(x, y, tx, ty, top) {
+      ctx.fillStyle = '#6d3f26'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#83502f'; roundRect(x + 4, y + 4, T - 8, T - 8, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 6, y + 6, T - 12, 4);
+      if (top) {
+        ctx.fillStyle = '#ff9bd2'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + T, y); ctx.lineTo(x + T, y + 8);
+        const d1 = 8 + hash(tx, 3) * 12, d2 = 8 + hash(tx, 4) * 10;
+        ctx.quadraticCurveTo(x + 38, y + d1 + 6, x + 32, y + 8); ctx.quadraticCurveTo(x + 22, y + d2 + 4, x + 14, y + 8);
+        ctx.quadraticCurveTo(x + 6, y + 14, x, y + 8); ctx.closePath(); ctx.fill();
+        for (let i = 0; i < 3; i++) { ctx.fillStyle = CONF[Math.floor(hash(tx, i) * 6)]; ctx.fillRect(x + 6 + i * 14, y + 2 + (i % 2) * 2, 5, 2); }
+      }
+    },
+    plat(x, y, tx, ty, le, re) {
+      ctx.fillStyle = '#f3c77c'; ctx.fillRect(x, y, T, 14);
+      ctx.strokeStyle = '#c99a4a'; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 4; i++) line(x + i * 12 + 6, y + 2, x + i * 12 + 6, y + 12);
+      line(x, y + 7, x + T, y + 7);
+    },
+    fog: 'rgba(255,160,210,', spike: '#ffffff', crumble: ['#e8b070', '#9a6a30']
+  },
+  { // 9. Ночной лес
+    bg(cam, t) {
+      vgrad('#13163d', '#3d2b6e');
+      for (let i = 0; i < 60; i++) {
+        ctx.globalAlpha = 0.4 + 0.5 * Math.sin(t * 2 + i * 1.7);
+        ctx.fillStyle = '#fff'; circle(((hash(i, 21) * 1100 - cam * 0.03) % 1000 + 1000) % 1000, hash(i, 22) * 300, 1 + hash(i, 23) * 1.4); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(255,248,200,0.18)'; circle(800, 150, 70); ctx.fill();
+      ctx.fillStyle = '#fff6cc'; circle(800, 150, 44); ctx.fill();
+      ctx.fillStyle = 'rgba(200,190,150,0.5)'; circle(788, 140, 8); ctx.fill(); circle(812, 162, 6); ctx.fill();
+      const trees = (par, base, col, step, seed) => {
+        const off = -(cam * par) % (step * 6);
+        for (let i = -1; i < 14; i++) {
+          const px = off + i * step, h = 140 + hash(i & 7, seed) * 90;
+          ctx.fillStyle = col;
+          ctx.fillRect(px - 6, base - h * 0.4, 12, h * 0.4 + 120);
+          ctx.beginPath(); ctx.moveTo(px - 46, base - h * 0.3); ctx.lineTo(px, base - h); ctx.lineTo(px + 46, base - h * 0.3); ctx.fill();
+        }
+      };
+      trees(0.2, 400, '#262456', 110, 31);
+      trees(0.45, 450, '#1a1840', 150, 32);
+      for (let i = 0; i < 16; i++) {
+        const fx = ((hash(i, 41) * 1100 - cam * 0.6 + Math.sin(t * 0.7 + i) * 40) % 1000 + 1000) % 1000;
+        const fy = 200 + hash(i, 42) * 230 + Math.sin(t * 1.3 + i * 2) * 20;
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 4 + i);
+        ctx.fillStyle = 'rgba(255,240,120,0.35)'; circle(fx, fy, 7); ctx.fill();
+        ctx.fillStyle = '#fff59d'; circle(fx, fy, 2.5); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    },
+    solid(x, y, tx, ty, top) {
+      ctx.fillStyle = '#3e2f52'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#4c3b63'; roundRect(x + 3, y + 3, T - 6, T - 6, 6); ctx.fill();
+      ctx.fillStyle = '#2f2342'; circle(x + 12 + hash(tx, ty) * 24, y + 20 + hash(ty, tx) * 16, 4); ctx.fill();
+      if (top) {
+        ctx.fillStyle = '#3f8a52'; ctx.fillRect(x, y, T, 10);
+        ctx.strokeStyle = '#5fb86e'; ctx.lineWidth = 2;
+        for (let i = 0; i < 5; i++) line(x + 4 + i * 10, y + 2, x + 2 + i * 10 + hash(tx, i) * 4, y - 6);
+      }
+    },
+    plat(x, y, tx, ty, le, re) {
+      ctx.fillStyle = '#6d4c41'; roundRect(x - 1, y + 2, T + 2, 12, 6); ctx.fill();
+      ctx.fillStyle = '#8d6e63'; ctx.fillRect(x, y + 3, T, 3);
+      if (hash(tx, ty) > 0.5) { ctx.fillStyle = '#5fb86e'; ctx.beginPath(); ctx.ellipse(x + 24, y + 1, 9, 4, -0.4, 0, Math.PI * 2); ctx.fill(); }
+    },
+    fog: 'rgba(70,50,130,', spike: '#dcd6ef', crumble: ['#7a5a48', '#3e2b20']
+  },
+  { // 10. Космос
+    bg(cam, t) {
+      vgrad('#090a26', '#3b1d6e');
+      for (let i = 0; i < 90; i++) {
+        const sx = ((hash(i, 51) * 1300 - cam * (0.03 + hash(i, 54) * 0.08)) % 1000 + 1000) % 1000;
+        ctx.globalAlpha = 0.4 + 0.5 * Math.sin(t * 2.5 + i);
+        ctx.fillStyle = '#fff'; circle(sx, hash(i, 52) * H, 0.8 + hash(i, 53) * 1.6); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(255,110,200,0.12)'; circle(300, 200, 160); ctx.fill();
+      ctx.fillStyle = 'rgba(110,200,255,0.1)'; circle(520, 260, 190); ctx.fill();
+      const px = 780 - (cam * 0.05) % 1200;
+      ctx.fillStyle = '#ff9f6a'; circle(px, 130, 56); ctx.fill();
+      ctx.fillStyle = 'rgba(200,80,60,0.35)'; ctx.fillRect(px - 54, 116, 108, 10); ctx.fillRect(px - 50, 142, 100, 8);
+      ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(px, 130, 92, 20, -0.25, 0, Math.PI * 2); ctx.stroke();
+      const ex = 180 - (cam * 0.08) % 1300;
+      ctx.fillStyle = '#4fa8ff'; circle(ex, 360, 26); ctx.fill();
+      ctx.fillStyle = '#5fc84a'; circle(ex - 8, 352, 9); ctx.fill(); circle(ex + 10, 368, 7); ctx.fill();
+    },
+    solid(x, y, tx, ty, top) {
+      ctx.fillStyle = '#6e6890'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#857fa8'; roundRect(x + 2, y + 2, T - 4, T - 4, 7); ctx.fill();
+      ctx.fillStyle = '#6e6890';
+      circle(x + 12 + hash(tx, ty) * 22, y + 18 + hash(ty, tx) * 18, 5 + hash(tx, ty + 1) * 3); ctx.fill();
+      if (ty >= 11) { ctx.fillStyle = 'rgba(0,0,30,0.2)'; ctx.fillRect(x, y, T, T); }
+      if (top) { ctx.fillStyle = '#b8b2d6'; ctx.fillRect(x, y, T, 7); ctx.fillStyle = '#7dffea'; ctx.fillRect(x, y + 7, T, 2); }
+    },
+    plat(x, y, tx, ty, le, re) {
+      ctx.fillStyle = '#3a3f6a'; roundRect(x, y + 1, T, 12, 5); ctx.fill();
+      ctx.fillStyle = '#7dffea'; ctx.fillRect(x + 4, y + 10, T - 8, 3);
+      ctx.fillStyle = Math.sin(game.t * 4 + tx) > 0 ? '#ffd23f' : '#ff5d73'; circle(x + T / 2, y + 6, 2.5); ctx.fill();
+    },
+    fog: 'rgba(120,80,220,', spike: '#9dfcff', crumble: ['#8a84a8', '#4a4466']
   }
+
 ];
 
 // ================== ИГРОВАЯ ЛОГИКА ==================
@@ -1436,9 +2114,9 @@ function hurtPlayer(srcX) {
   if (p.inv > 0) return;
   p.hp--;
   if (p.hp <= 0) { p.hp = 3; respawn('Попробуем ещё раз!'); return; }
-  p.inv = 1.4;
+  p.inv = DIFF.inv;
   const s = Math.sign(p.x + p.w / 2 - srcX) || -p.face;
-  p.vx = s * 360; p.vy = -380; p.lock = 0.25; p.ground = false; p.ride = null;
+  p.vx = s * 360; p.vy = -380; p.lock = 0.25; p.ground = false; p.ride = null; p.carry = 0;
   SFX.hurt();
   floatText(p.x + p.w / 2, p.y - 10, 'Ой!', '#ffb3c1', 22);
 }
@@ -1460,9 +2138,17 @@ function bossSay(text, dur = 3) {
   b.say = { text, t: dur };
   Voice.say(text);
 }
+const BOSS_TXT = {
+  wind: { hello: 'Ха-ха! Я Озорной Ветер! Не отдам детальку!',
+    sorry: () => `Ой-ой! Прости, ${HERO.name}! Я больше не буду! Вот последняя деталька!` },
+  meteor: { hello: 'Ух-ух! Я Ворчун-Метеор! Не отдам корону!',
+    sorry: () => `Ой-ой! Прости, ${HERO.name}! Мне было скучно одному. Давай дружить! Вот корона для Бипа!` }
+};
+const BOSS_OUCH = ['Ай-ай! Ещё чуть-чуть!', 'Ой-ой-ой!', 'Ой! Щекотно!', 'Ух ты, ловко!'];
 function updateBoss(dt, p, hitBy) {
   const L = game.L, b = L.boss;
   if (!b) return;
+  const met = b.kind === 'meteor';
   b.t += dt;
   if (b.inv > 0) b.inv -= dt;
   if (b.say) { b.say.t -= dt; if (b.say.t <= 0) b.say = null; }
@@ -1471,34 +2157,41 @@ function updateBoss(dt, p, hitBy) {
     b.y = b.y0 + Math.sin(b.t * 1.6) * 20;
     if (p.x > b.trigger) {
       b.state = 'fight'; b.ft = 0;
-      bossSay('Ха-ха! Я Озорной Ветер! Не отдам детальку!', 3.5);
+      bossSay(BOSS_TXT[b.kind].hello, 3.5);
       setTimeout(() => { if (game.state === 'play' && L.boss && L.boss.state === 'fight') say(HERO.girl ? 'Прыгай и колдуй палочкой — кнопка X!' : 'Прыгай и бей мечом — кнопка X!', true, 3); }, 3800);
     }
     return;
   }
   if (b.state === 'fight') {
-    b.ft += dt;
-    b.x = b.x0 + Math.sin(b.ft * 0.7) * 190;
+    // чем меньше сердечек у босса, тем он шустрее
+    const rage = 1 + (b.maxHp - b.hp) * 0.12;
+    b.ft += dt * rage;
+    b.x = b.x0 + Math.sin(b.ft * (met ? 0.8 : 0.7)) * (met ? 230 : 200);
     b.y = b.y0 + Math.sin(b.ft * 1.6) * 55;
     b.shotT -= dt;
     if (b.shotT <= 0) {
-      b.shotT = 2.3;
+      b.shotT = (met ? 1.7 : 1.9) / rage;
+      b.volley++;
       const sx = b.x + b.face * 50, sy = b.y + 10;
-      const tx = p.x + p.w / 2, ty = p.y + p.h / 2, d = Math.hypot(tx - sx, ty - sy) || 1;
-      L.shots.push({ x: sx, y: sy, vx: (tx - sx) / d * 220, vy: (ty - sy) / d * 220, g: 0, r: 14, type: 'gust', life: 5, rot: 0 });
+      const tx = p.x + p.w / 2, ty = p.y + p.h / 2, d = Math.hypot(tx - sx, ty - sy) || 1, v = met ? 250 : 240;
+      L.shots.push({ x: sx, y: sy, vx: (tx - sx) / d * v, vy: (ty - sy) / d * v, g: 0, r: 14, type: met ? 'fire' : 'gust', life: 5, rot: 0 });
+      // Метеор под конец ещё и сыплет камушки сверху
+      if (met && b.hp <= 3 && b.volley % 2 === 0) {
+        for (const off of [-150, 150]) L.shots.push({ x: tx + off + rand(-30, 30), y: CAMY + 10, vx: 0, vy: 60, g: 520, r: 11, type: 'rock', life: 5, rot: 0 });
+      }
       SFX.gust();
     }
     const box = { x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h };
     if (b.inv <= 0 && hitBy(box)) {
-      b.hp--; b.inv = 1.4;
+      b.hp--; b.inv = 1.2;
       SFX.bossHit(); sparkle(b.x, b.y, 14, '#fff3a0', 260); confetti(b.x, b.y, 14);
       if (b.hp <= 0) {
         b.state = 'sorry'; b.st = 0; L.shots.length = 0;
         L.goal.hidden = false;
         sparkle(L.goal.x, L.goal.y - 72, 20, '#fff3a0', 300);
         SFX.seq();
-        bossSay(`Ой-ой! Прости, ${HERO.name}! Я больше не буду! Вот последняя деталька!`, 5);
-      } else bossSay(b.hp === 2 ? 'Ой! Щекотно!' : 'Ай-ай! Ещё чуть-чуть!', 2);
+        bossSay(BOSS_TXT[b.kind].sorry(), 5);
+      } else bossSay(BOSS_OUCH[Math.min(b.hp - 1, BOSS_OUCH.length - 1)], 2);
     } else if (b.inv <= 0 && overlap(p, box)) hurtPlayer(b.x);
   } else if (b.state === 'sorry') {
     b.st += dt;
@@ -1508,9 +2201,10 @@ function updateBoss(dt, p, hitBy) {
 
 function respawn(msg) {
   const p = game.p;
+  game.falls++;
   sparkle(p.x + p.w / 2, Math.min(p.y, ROWS * T - 20), 10, '#ffffff');
   p.x = game.cp.x - p.w / 2; p.y = game.cp.y - p.h;
-  p.vx = 0; p.vy = 0; p.ride = null; p.inv = 1; p.dblUsed = false;
+  p.vx = 0; p.vy = 0; p.ride = null; p.carry = 0; p.inv = 1; p.dblUsed = false;
   sparkle(p.x + p.w / 2, p.y + p.h / 2, 12, '#fff3a0');
   SFX.poof();
   say(msg || pick(['Ой! Ещё разок!', 'Не беда! Пробуем ещё!', 'Ничего страшного!']));
@@ -1521,12 +2215,23 @@ function updatePlay(dt) {
   if (hit.esc) { gotoMap(game.wi); return; }
   if (game.banner > 0) game.banner -= dt;
   if (game.doorMsgCd > 0) game.doorMsgCd -= dt;
+  if (game.spikyMsgCd > 0) game.spikyMsgCd -= dt;
   if (game.bubble) { game.bubble.t -= dt; if (game.bubble.t <= 0) game.bubble = null; }
   if (game.doorOpen && game.doorT < 1) game.doorT = Math.min(1, game.doorT + dt * 0.7);
 
   // движущиеся платформы
   for (const m of L.movers) {
     m.dx = 0; m.dy = 0;
+    if (m.crumble) {
+      if (m.fall) {
+        m.vy = Math.min(m.vy + GRAV * 0.7 * dt, MAXFALL); m.dy = m.vy * dt; m.y += m.dy; m.gone += dt;
+        if (m.gone > 2.6) { m.fall = false; m.y = m.y0; m.vy = 0; m.gone = 0; m.ct = 0; sparkle(m.x + m.w / 2, m.y + 8, 6, '#ffffff', 90); }
+      } else if (m.ct > 0 || p.ride === m) {
+        m.ct += dt;
+        if (m.ct > 0.55) { m.fall = true; m.vy = 0; if (p.ride === m) p.ride = null; dust(m.x + m.w / 2, m.y + 12, 6); }
+      }
+      continue;
+    }
     if (m.wait > 0) { m.wait -= dt; continue; }
     const lo = Math.min(m.a, m.b), hi = Math.max(m.a, m.b);
     const pos = m.axis === 'x' ? m.x : m.y;
@@ -1538,6 +2243,7 @@ function updatePlay(dt) {
   if (p.ride) {
     const m = p.ride;
     p.x += m.dx;
+    p.carry = dt > 0 ? m.dx / dt : 0; // скорость платформы — сохранится в прыжке
     if (p.x + p.w < m.x || p.x > m.x + m.w) p.ride = null;
   }
 
@@ -1545,7 +2251,8 @@ function updatePlay(dt) {
   let dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   if (p.lock > 0) { p.lock -= dt; dir = 0; }
   if (p.inv > 0) p.inv -= dt;
-  const acc = dir ? (p.ground ? 2600 : 1800) : (p.ground ? 3000 : 700);
+  const ice = Wd.ice && p.ground && !p.ride;
+  const acc = dir ? (ice ? 950 : p.ground ? 2600 : 1800) : (ice ? 330 : p.ground ? 3000 : 700);
   p.vx = approach(p.vx, dir * RUN, acc * dt);
   if (dir && p.atk <= 0) p.face = dir;
   if (p.atkCd > 0) p.atkCd -= dt;
@@ -1572,20 +2279,21 @@ function updatePlay(dt) {
     }
   }
 
-  // движение
-  moveX(p, p.vx * dt);
+  // движение (в воздухе герой сохраняет скорость платформы, с которой прыгнул)
+  if (p.ground && !p.ride) p.carry = 0;
+  moveX(p, (p.vx + (p.ride ? 0 : p.carry || 0)) * dt);
   const prevBottom = p.y + p.h;
   if (p.ride && p.vy >= 0) {
     p.vy = 0; p.y = p.ride.y - p.h; p.ground = true;
   } else {
     p.ride = null;
-    p.vy = Math.min(p.vy + GRAV * dt, MAXFALL);
+    p.vy = Math.min(p.vy + GRAV * (Wd.grav || 1) * dt, MAXFALL);
     p.y += p.vy * dt;
     p.ground = false;
     collideY(p, prevBottom);
     if (p.vy >= 0) {
       for (const m of L.movers) {
-        if (p.x + p.w > m.x + 2 && p.x < m.x + m.w - 2 && p.y + p.h >= m.y && prevBottom <= m.y - m.dy + 4) {
+        if (!m.fall && p.x + p.w > m.x + 2 && p.x < m.x + m.w - 2 && p.y + p.h >= m.y && prevBottom <= m.y - m.dy + 4) {
           p.y = m.y - p.h; p.vy = 0; p.ground = true; p.ride = m; break;
         }
       }
@@ -1597,7 +2305,21 @@ function updatePlay(dt) {
   if (p.ground && Math.abs(p.vx) > 20) p.ph += Math.abs(p.vx) * dt * 0.045;
   p.blink -= dt; if (p.blink < -0.13) p.blink = rand(2, 4);
 
-  if (p.y > ROWS * T + 80) respawn();
+  if (p.y > ROWS * T + 80) {
+    if (DIFF.pitHurts && --p.hp <= 0) { p.hp = 3; respawn('Попробуем ещё раз!'); } else respawn();
+  }
+  // колючки: больно и подбрасывает
+  if (p.ground && !p.ride) {
+    const fy = Math.floor((p.y + p.h + 1) / T);
+    for (let tx = Math.floor((p.x + 4) / T); tx <= Math.floor((p.x + p.w - 4) / T); tx++) {
+      if (tileAt(tx, fy) === '^') {
+        const f0 = game.falls;
+        hurtPlayer(p.x + p.w / 2 + p.face * 10);
+        if (game.falls === f0) { p.vy = -640; p.ground = false; p.squash = 0; }
+        break;
+      }
+    }
+  }
 
   // пружинки
   for (const s of L.springs) {
@@ -1673,40 +2395,47 @@ function updatePlay(dt) {
       const front = c.vx > 0 ? nx + c.w : nx;
       const tx = Math.floor(front / T);
       const tyBody = Math.floor((c.y + c.h - 1) / T), tyFeet = Math.floor((c.y + c.h + 2) / T);
-      const groundAhead = isSolid(tx, tyFeet) || tileAt(tx, tyFeet) === '=';
+      const groundAhead = (isSolid(tx, tyFeet) && tileAt(tx, tyFeet) !== '^') || tileAt(tx, tyFeet) === '=';
       if (isSolid(tx, tyBody) || !groundAhead) c.vx = -c.vx; else c.x = nx;
       c.face = Math.sign(c.vx) || 1;
     } else if (c.kind === 'hop') {
       c.face = toP;
       c.jt -= dt;
-      if (c.y >= c.baseY && c.jt <= 0) { c.vy = -640; c.jt = 1.5; }
+      if (c.y >= c.baseY && c.jt <= 0) { c.vy = -c.jv; c.jt = c.every; }
       c.vy += GRAV * 0.8 * dt; c.y += c.vy * dt;
       if (c.y >= c.baseY) { c.y = c.baseY; c.vy = 0; }
     } else if (c.kind === 'fly') {
       const nx = c.x0 + Math.sin(c.t * 0.8) * c.range;
       c.face = Math.sign(nx - c.x) || c.face;
-      c.x = nx; c.y = c.y0 + Math.sin(c.t * 1.6) * (c.look === 'storm' ? 18 : 40);
-      if (c.look === 'storm') {
+      const dropper = c.look === 'storm' || c.look === 'ufo';
+      c.x = nx; c.y = c.y0 + Math.sin(c.t * 1.6) * (dropper ? 18 : 40);
+      if (dropper) {
         c.dropT -= dt;
-        if (c.dropT <= 0 && Math.abs(p.x + p.w / 2 - (c.x + c.w / 2)) < 170 && p.y > c.y) {
-          c.dropT = 1.5;
-          L.shots.push({ x: c.x + c.w / 2, y: c.y + c.h, vx: 0, vy: 120, g: 700, r: 7, type: 'drop', life: 4, rot: 0 });
+        if (c.dropT <= 0 && Math.abs(p.x + p.w / 2 - (c.x + c.w / 2)) < 200 && p.y > c.y) {
+          c.dropT = DIFF.dropEvery;
+          L.shots.push({ x: c.x + c.w / 2, y: c.y + c.h, vx: 0, vy: 120, g: 700, r: 7, type: c.look === 'ufo' ? 'beam' : 'drop', life: 4, rot: 0 });
         }
       }
     } else if (c.kind === 'shoot') {
       c.face = toP;
       c.shotT -= dt;
       const dx = (p.x + p.w / 2) - (c.x + c.w / 2);
-      if (c.shotT <= 0 && Math.abs(dx) < 420) {
-        c.shotT = 2.6;
+      if (c.shotT <= 0 && Math.abs(dx) < DIFF.shootRange) {
+        c.shotT = DIFF.shootEvery;
         const dy = (p.y + p.h / 2) - c.y;
-        L.shots.push({ x: c.x + c.w / 2, y: c.y, vx: clamp(dx, -380, 380), vy: dy - 450, g: 900, r: 8, type: 'cone', life: 4, rot: 0 });
+        L.shots.push({ x: c.x + c.w / 2, y: c.y, vx: clamp(dx, -400, 400), vy: dy - 450, g: 900, r: 8, type: c.look === 'snowman' ? 'snow' : 'cone', life: 4, rot: 0 });
         c.throwT = 0.3;
       }
       if (c.throwT > 0) c.throwT -= dt;
     }
     if (overlap(p, c)) {
       if (p.vy > 0 && prevBottom <= c.y + 14) {
+        if (c.spiky) {
+          p.vy = -560; p.ground = false;
+          if (p.inv <= 0 && game.spikyMsgCd <= 0) { game.spikyMsgCd = 6; say(HERO.girl ? 'Ой, колючий! Колдуй палочкой!' : 'Ой, колючий! Бей мечом!'); }
+          hurtPlayer(c.x + c.w / 2);
+          continue;
+        }
         killEnemy(c, false);
         p.vy = -620; p.ground = false; p.dblUsed = false;
         continue;
@@ -1721,7 +2450,7 @@ function updatePlay(dt) {
     const box = { x: sh.x - sh.r, y: sh.y - sh.r, w: sh.r * 2, h: sh.r * 2 };
     if (hitBy(box)) { sh.life = 0; sparkle(sh.x, sh.y, 6, '#bff3ff'); SFX.hit(); continue; }
     if (overlap(p, box)) { sh.life = 0; hurtPlayer(sh.x); continue; }
-    if (sh.type !== 'gust' && isSolid(Math.floor(sh.x / T), Math.floor(sh.y / T))) { sh.life = 0; dust(sh.x, sh.y, 4); }
+    if (sh.type !== 'gust' && sh.type !== 'fire' && isSolid(Math.floor(sh.x / T), Math.floor(sh.y / T))) { sh.life = 0; dust(sh.x, sh.y, 4); }
     if (sh.y > ROWS * T + 50) sh.life = 0;
   }
   L.shots = L.shots.filter(sh => sh.life > 0);
@@ -1745,7 +2474,7 @@ function winLevel() {
   game.state = 'win'; game.winT = 0; game.banner = 0; game.bubble = null;
   game.newPart = save.parts < wi + 1;
   save.parts = Math.max(save.parts, wi + 1);
-  save.unlocked = Math.max(save.unlocked, Math.min(5, wi + 2));
+  save.unlocked = Math.max(save.unlocked, Math.min(NW, wi + 2));
   save.best[wi] = Math.max(save.best[wi] || 0, game.count);
   persist();
   Music.play(null);
@@ -1793,12 +2522,40 @@ function drawSpring(s) {
   ctx.fillStyle = '#ff5d73'; roundRect(s.x - 2, top, s.w + 4, 8, 4); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(s.x + 3, top + 1.5, s.w - 6, 2);
 }
+function drawSpikes(x, y, tx, ty, th) {
+  th.solid(x, y, tx, ty, false);
+  ctx.fillStyle = th.spike || '#dfe6ee'; ctx.strokeStyle = 'rgba(40,30,70,0.7)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 3; i++) {
+    const sx = x + 2 + i * 15;
+    ctx.beginPath(); ctx.moveTo(sx, y + 6); ctx.lineTo(sx + 7, y - 16); ctx.lineTo(sx + 14, y + 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(x + 7 + i * 15, y - 8); ctx.lineTo(x + 9 + i * 15, y - 13); ctx.lineTo(x + 10 + i * 15, y + 2); ctx.closePath(); ctx.fill(); }
+}
+function drawCrumble(m, th) {
+  const [c1, c2] = th.crumble || ['#e8b070', '#9a6a30'];
+  const sh = !m.fall && m.ct > 0 ? Math.sin(game.t * 70) * 2.5 : 0;
+  ctx.save();
+  if (m.fall) ctx.globalAlpha = clamp(1 - m.gone / 0.8, 0, 1);
+  ctx.translate(m.x + sh, m.y);
+  ctx.fillStyle = c1; ctx.strokeStyle = c2; ctx.lineWidth = 3;
+  roundRect(0, 0, m.w, 22, 9); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = c2;
+  for (let x = 10; x < m.w - 6; x += 16) { circle(x, 8 + (x % 3) * 2, 2.6); ctx.fill(); }
+  if (m.ct > 0.15 || m.fall) {
+    ctx.strokeStyle = c2; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(m.w * 0.3, 0); ctx.lineTo(m.w * 0.38, 10); ctx.lineTo(m.w * 0.3, 22);
+    ctx.moveTo(m.w * 0.7, 0); ctx.lineTo(m.w * 0.62, 12); ctx.lineTo(m.w * 0.7, 22); ctx.stroke();
+  }
+  ctx.restore();
+}
 function drawMover(m) {
+  if (m.crumble) { drawCrumble(m, THEMES[game.wi]); return; }
   ctx.fillStyle = '#ff8a3d'; ctx.strokeStyle = '#c8571a'; ctx.lineWidth = 3;
   roundRect(m.x, m.y, m.w, m.h, 8); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#fff';
   for (let x = m.x + 14; x < m.x + m.w - 8; x += 24) { circle(x, m.y + 8, 3); ctx.fill(); }
-  if (game.wi === 4) {
+  if (WORLDS[game.wi].dbl) {
     const a = game.t * 30;
     ctx.strokeStyle = '#78909c'; ctx.lineWidth = 3;
     for (const px of [m.x + 16, m.x + m.w - 16]) {
@@ -1877,10 +2634,11 @@ function renderPlay() {
   }
   for (let ty = 0; ty < ROWS; ty++) {
     for (let tx = x0; tx <= x1; tx++) {
-      if (L.grid[ty][tx] === '#') {
+      const c = L.grid[ty][tx];
+      if (c === '#') {
         const up = tileAt(tx, ty - 1);
-        th.solid(tx * T, ty * T, tx, ty, up !== '#');
-      }
+        th.solid(tx * T, ty * T, tx, ty, up !== '#' && up !== '^');
+      } else if (c === '^') drawSpikes(tx * T, ty * T, tx, ty, th);
     }
   }
   drawDoors();
@@ -2063,8 +2821,13 @@ const heroLine = () => HERO.girl ? `Ты настоящая героиня, ${HE
 const introLines = () => [
   `${HERO.name} ${HERO.girl ? 'собрала' : 'собрал'} из конструктора робота. Его зовут Бип!`,
   'Но ночью подул озорной ветер... Вжух! Бип рассыпался на детальки!',
-  `Помоги ${HERO.dat} найти все детальки и собрать Бипа!`
+  `Помоги ${HERO.dat} найти все детальки и собрать Бипа!`,
+  // вторая часть (уровни 6–10)
+  'Бип снова целый! Но он мечтает стать Супер-Бипом!',
+  'Ветер подсказал: в пяти далёких странах спрятаны супер-детальки. А корону сторожит Ворчун-Метеор!',
+  `Вперёд, ${HERO.name}! Будет труднее, но ты справишься!`
 ];
+const INTRO_PARTS = [[0, 3], [3, 6]]; // страницы первой и второй части
 function enterIntroPage() {
   game.pageT = 0; game.fx = [];
   Voice.say(introLines()[game.introPage]);
@@ -2072,11 +2835,12 @@ function enterIntroPage() {
 function updateIntro(dt) {
   game.pageT += dt;
   updateFx(dt);
-  if (game.introPage === 0 && Math.random() < dt * 3) addFx({ x: rand(380, 620), y: 330, vy: -60, life: 1.6, max: 1.6, type: 'text', text: '❤', color: '#ff5d73', size: 24 });
+  if ((game.introPage === 0 || game.introPage === 5) && Math.random() < dt * 3) addFx({ x: rand(380, 620), y: 330, vy: -60, life: 1.6, max: 1.6, type: 'text', text: '❤', color: '#ff5d73', size: 24 });
   if (confirmHit() && game.pageT > 0.4) {
     SFX.click();
     game.introPage++;
-    if (game.introPage >= 3) { save.intro = true; persist(); gotoMap(0); }
+    if (game.introPage === 3) { save.intro = true; persist(); gotoMap(0); }
+    else if (game.introPage >= 6) { save.intro2 = true; persist(); gotoMap(5); }
     else enterIntroPage();
   }
 }
@@ -2105,12 +2869,28 @@ function renderIntro() {
         drawPart(k, cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.5 - 40, 1, t);
       }
     }
+  } else if (pg === 3) {
+    vgrad('#2b1a5a', '#6a4fc9');
+    for (let i = 0; i < 50; i++) {
+      ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 2 + i);
+      ctx.fillStyle = '#fff'; circle(hash(i, 1) * W, hash(i, 2) * 330, 1.5); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(255,240,150,0.25)'; circle(480, 250, 150 + Math.sin(t * 3) * 6); ctx.fill();
+    drawBip(480, 250 + Math.sin(t * 2.5) * 8, 2.6, 5, t, { ghostColor: 'rgba(255,255,255,0.9)' });
+  } else if (pg === 4) {
+    drawTitleBg(t);
+    drawBoss({ kind: 'wind', x: 250, y: 230 + Math.sin(t * 2) * 10, state: 'sorry', st: 0, inv: 0, face: 1, hp: 0, maxHp: 4 }, t);
+    for (let k = 5; k < 10; k++) {
+      const a = (k - 5) / 5 * Math.PI * 2 + t * 0.8;
+      drawPart(k, 650 + Math.cos(a) * 170, 220 + Math.sin(a) * 80, 1.3, t);
+    }
   } else {
     if (pg === 0) THEMES[0].bg(0, t); else drawTitleBg(t);
     ctx.fillStyle = pg === 0 ? '#3d67d6' : '#5fc84a';
     ctx.fillRect(0, 430, W, 110);
-    drawHero(380, 430, 1, { scale: 2.4, pose: pg === 2 ? 'jump' : 'idle', t, blink: (t % 3.5) > 3.37, open: pg === 2 });
-    drawBip(580, 330 + Math.sin(t * 2.5) * 8, 1.6, pg === 0 ? 5 : 0, t, { look: -1 });
+    drawHero(380, 430, 1, { scale: 2.4, pose: pg === 2 || pg === 5 ? 'jump' : 'idle', t, blink: (t % 3.5) > 3.37, open: pg === 2 || pg === 5 });
+    drawBip(580, 330 + Math.sin(t * 2.5) * 8, 1.6, pg === 0 || pg === 5 ? 5 : 0, t, { look: -1 });
   }
   drawFx();
   const lines = wrap(introLines()[pg], 760, 30);
@@ -2120,52 +2900,65 @@ function renderIntro() {
   lines.forEach((l, i) => text(l, W / 2, H - h + 14 + i * 38, 30, '#3a2a6a', 'center', null));
   if (Math.floor(t * 2) % 2 === 0) text('ПРОБЕЛ — дальше', W - 110, H - 30, 15, '#8a7ab8', 'right', null);
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  for (let i = 0; i < 3; i++) { circle(W / 2 - 20 + i * 20, 22, i === pg ? 7 : 4); ctx.fill(); }
+  const [p0, p1] = INTRO_PARTS[pg < 3 ? 0 : 1];
+  for (let i = p0; i < p1; i++) { circle(W / 2 - 20 + (i - p0) * 20, 22, i === pg ? 7 : 4); ctx.fill(); }
 }
 
-const MAP_NODES = [0, 1, 2, 3, 4].map(i => ({ x: 120 + i * 180, y: 360 + Math.sin(i * 1.4 + 0.5) * 50 }));
+// Карта: верхний ряд 1–5 слева направо, нижний 6–10 справа налево (змейкой)
+const MAP_NODES = [...Array(NW)].map((_, i) => i < 5
+  ? { x: 120 + i * 180, y: 285 + Math.sin(i * 1.4 + 0.5) * 22 }
+  : { x: 120 + (9 - i) * 180, y: 420 + Math.sin(i * 1.3) * 14 });
 function updateMap(dt) {
   if (hit.reset) {
-    save = { unlocked: 1, parts: 0, intro: false, best: [0, 0, 0, 0, 0], music: save.music, voice: save.voice, hero: save.hero };
+    save = { unlocked: 1, parts: 0, intro: false, intro2: false, best: Array(NW).fill(0), music: save.music, voice: save.voice, hero: save.hero };
     persist(); game.mapSel = 0; game.resetT = 2;
   }
   if (game.resetT > 0) game.resetT -= dt;
   if (hit.esc) { game.state = 'title'; return; }
-  if (hit.left) { game.mapSel = Math.max(0, game.mapSel - 1); SFX.click(); }
-  if (hit.right) {
-    if (game.mapSel + 1 < save.unlocked) { game.mapSel++; SFX.click(); }
-    else if (game.mapSel < 4) { SFX.nope(); }
-  }
+  const go = i => {
+    SFX.click();
+    // перед 6-м уровнем — рассказ о второй части (один раз)
+    if (i >= 5 && !save.intro2) { game.state = 'intro'; game.introPage = 3; enterIntroPage(); }
+    else startLevel(i);
+  };
+  if (hit.left) mapStep(-1);   // → всегда следующий уровень, ← предыдущий
+  if (hit.right) mapStep(1);
   if (mouse.click) {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < NW; i++) {
       const n = MAP_NODES[i];
-      if (Math.hypot(mouse.x - n.x, mouse.y - n.y) < 50) {
-        if (i < save.unlocked) { game.mapSel = i; SFX.click(); startLevel(i); }
+      if (Math.hypot(mouse.x - n.x, mouse.y - n.y) < 44) {
+        if (i < save.unlocked) { game.mapSel = i; go(i); }
         else SFX.nope();
         return;
       }
     }
   }
-  if (hit.jump || hit.ok) { SFX.click(); startLevel(game.mapSel); }
+  if (hit.jump || hit.ok) go(game.mapSel);
+}
+function mapStep(d) {
+  const n = game.mapSel + d;
+  if (n < 0 || n >= NW) return;
+  if (n < save.unlocked) { game.mapSel = n; SFX.click(); } else SFX.nope();
 }
 function drawMapIcon(i, x, y, t) {
   if (i === 0) drawItem('cube', x, y + 4, t, 3, 1.7);
   else if (i === 1) drawItem('fruit', x, y + 4, t, 0, 1.7);
   else if (i === 2) text('123', x, y + 2, 26, '#fff', 'center', '#4a2a8a', 5);
   else if (i === 3) text('АБВ', x, y + 2, 24, '#fff', 'center', '#7a3d00', 5);
-  else bgCloud(x - 26, y + 2, 0.5);
+  else if (i === 4) bgCloud(x - 26, y + 2, 0.5);
+  else drawItem(WORLDS[i].item, x, y + 2, t, 1, 1.6);
 }
 function renderMap() {
   const t = game.t;
   drawTitleBg(t);
-  drawBip(480, 120 + Math.sin(t * 2) * 6, 1.25, save.parts, t);
-  text(`Детальки Бипа: ${save.parts} из 5`, 480, 215, 24, '#fff', 'center', '#2a1d4a', 6);
+  drawBip(480, 98 + Math.sin(t * 2) * 6, 1.1, save.parts, t);
+  text(`Детальки Бипа: ${save.parts} из ${NW}`, 480, 185, 22, '#fff', 'center', '#2a1d4a', 6);
   ctx.setLineDash([2, 16]); ctx.lineCap = 'round'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
   ctx.beginPath(); MAP_NODES.forEach(n => ctx.lineTo(n.x, n.y)); ctx.stroke();
   ctx.setLineDash([]);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < NW; i++) {
     const n = MAP_NODES[i], Wd = WORLDS[i], locked = i >= save.unlocked, sel = i === game.mapSel;
-    const r = sel ? 46 + Math.sin(t * 5) * 2 : 42;
+    const r = sel ? 38 + Math.sin(t * 5) * 2 : 34;
     ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.beginPath(); ctx.ellipse(n.x, n.y + r - 4, r * 0.9, 10, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = locked ? '#b0a8c0' : Wd.color; ctx.strokeStyle = sel ? '#fff' : '#4a3a7a'; ctx.lineWidth = sel ? 6 : 4;
     circle(n.x, n.y, r); ctx.fill(); ctx.stroke();
@@ -2179,11 +2972,11 @@ function renderMap() {
       ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#c98d00'; ctx.lineWidth = 2; starPath(13, 6); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
-    text(Wd.name, n.x, n.y + r + 24, 17, locked ? '#e0dbe8' : '#fff', 'center', '#2a1d4a', 5);
+    text(Wd.name, n.x, n.y + r + 16, 15, locked ? '#e0dbe8' : '#fff', 'center', '#2a1d4a', 4);
   }
   const sn = MAP_NODES[game.mapSel];
-  drawHero(sn.x, sn.y - 46 - Math.abs(Math.sin(t * 4)) * 8, 1, { scale: 1.1, pose: 'idle', t });
-  text('← →  выбрать уровень      ПРОБЕЛ  играть', W / 2, 515, 18, '#fff', 'center', '#2a1d4a', 4);
+  drawHero(sn.x, sn.y - 36 - Math.abs(Math.sin(t * 4)) * 8, 1, { scale: 0.95, pose: 'idle', t });
+  text('← →  выбрать уровень      ПРОБЕЛ  играть', W / 2, 524, 16, '#fff', 'center', '#2a1d4a', 4);
   ctx.globalAlpha = 0.6;
   text('Esc — назад   Shift+Del — начать заново', W - 12, 14, 11, '#fff', 'right', '#2a1d4a', 3);
   ctx.globalAlpha = 1;
@@ -2199,7 +2992,10 @@ function updateWin(dt) {
   }
   if (game.winT > 1.6 && confirmHit()) {
     SFX.click();
-    if (game.wi === 4 && game.newPart) { game.state = 'finale'; game.fx = []; game.fwT = 0; Music.play('title'); Voice.say('Ура! Бип снова целый! ' + heroLine()); }
+    if ((game.wi === 4 || game.wi === 9) && game.newPart) {
+      game.state = 'finale'; game.fx = []; game.fwT = 0; game.big = game.wi === 9; Music.play('title');
+      Voice.say((game.big ? 'Ура! Супер-Бип готов! ' : 'Ура! Бип снова целый! ') + heroLine());
+    }
     else gotoMap(Math.min(game.wi + 1, save.unlocked - 1));
   }
 }
@@ -2239,7 +3035,11 @@ function updateFinale(dt) {
     Snd.noise(0.25, 0.12, 700);
   }
   updateFx(dt);
-  if (confirmHit() && game.t > 0) { SFX.click(); gotoMap(4); }
+  if (confirmHit() && game.t > 0) {
+    SFX.click();
+    if (!game.big && !save.intro2) { game.state = 'intro'; game.introPage = 3; enterIntroPage(); }
+    else gotoMap(game.big ? 9 : 5);
+  }
 }
 function renderFinale() {
   const t = game.t;
@@ -2249,10 +3049,12 @@ function renderFinale() {
   ctx.fillStyle = '#7fe060'; ctx.fillRect(0, 470, W, 6);
   const jy = Math.abs(Math.sin(t * 4)) * 50;
   drawHero(340, 470 - jy, 1, { scale: 2.5, pose: jy > 8 ? 'jump' : 'idle', t });
-  drawBip(620, 330 - Math.abs(Math.sin(t * 4 + 1)) * 30, 2.2, 5, t, { rot: Math.sin(t * 4) * 0.2, look: -1 });
-  text('УРА! Бип снова целый!', W / 2, 70, 52, '#ffd23f', 'center', '#2a1d4a', 9);
+  const big = game.big;
+  drawBip(620, (big ? 290 : 330) - Math.abs(Math.sin(t * 4 + 1)) * 30, 2.2, big ? NW : 5, t, { rot: Math.sin(t * 4) * 0.2, look: -1 });
+  text(big ? 'УРА! Супер-Бип готов!' : 'УРА! Бип снова целый!', W / 2, 70, 52, '#ffd23f', 'center', '#2a1d4a', 9);
   text(heroLine(), W / 2, 130, 34, '#fff', 'center', '#2a1d4a', 7);
-  if (Math.floor(t * 2) % 2 === 0) text('ПРОБЕЛ — на карту', W / 2, 512, 20, '#fff', 'center', '#2a1d4a', 4);
+  if (!big) text('А впереди — ещё 5 новых стран!', W / 2, 180, 24, '#bff3ff', 'center', '#2a1d4a', 5);
+  if (Math.floor(t * 2) % 2 === 0) text(big ? 'ПРОБЕЛ — на карту' : 'ПРОБЕЛ — дальше', W / 2, 512, 20, '#fff', 'center', '#2a1d4a', 4);
 }
 
 // ================== ГЛАВНЫЙ ЦИКЛ ==================
@@ -2308,7 +3110,7 @@ applyHero();
   if (q.get('state') === 'map') gotoMap(0);
   if (q.get('state') === 'intro') { game.state = 'intro'; game.introPage = +(q.get('page') || 0); }
   if (q.get('state') === 'win') { startLevel(+(q.get('level') || 1) - 1); game.state = 'win'; game.newPart = true; game.winT = +(q.get('wt') || 3); }
-  if (q.get('state') === 'finale') { game.state = 'finale'; }
+  if (q.get('state') === 'finale') { game.state = 'finale'; game.big = q.get('big') === '1'; }
   // ?atk=0.5 — застыть в фазе удара (0..1), для скриншотов
   if (q.has('atk')) { const f = () => { if (game.p) { game.p.atk = 0.2; game.p.atkT = +q.get('atk') * 0.24; game.p.atkCd = 1; } requestAnimationFrame(f); }; f(); }
 })();

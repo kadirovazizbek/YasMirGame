@@ -1,5 +1,5 @@
 // Проверки механики и проходимости уровней.
-// Запуск: node tools/test.js
+// Запуск: node tools/test.js   (полная проходимость всех уровней — node tools/solve.js)
 'use strict';
 const A = require('./harness.js');
 const { game, keys, hit, T, setup, step } = A;
@@ -37,24 +37,24 @@ A.setHero('mir');
 check('Уровень 1 проходится ботом', botRun(0) === 'win');
 check('Уровень 2 проходится ботом', botRun(1) === 'win');
 
-setup(2, 55); step(200, () => { keys.right = true; });
+setup(2, 60); game.L.crit.length = 0; step(200, () => { keys.right = true; });
 check('Ур.3: цифра 5 берётся пружинкой на бегу', game.L.seqs[4].got);
 
-setup(2, 38); { let ph = 0; step(1200, p => {
+setup(2, 39); game.L.crit.length = 0; { let ph = 0; step(1200, p => {
   const m = game.L.movers[0];
-  if (ph === 0) { keys.right = p.x < 39.6 * T; if (m.x <= 41 * T + 2 && p.ground && p.x > 39 * T) { hit.jump = true; ph = 1; } }
-  else if (ph === 1) { keys.right = p.x < 41.3 * T; if (p.ride) ph = 2; }
-  else if (m.x >= 47 * T - 2) keys.right = true;
+  if (ph === 0) { keys.right = p.x < 41.6 * T; if (m.x <= 43 * T + 2 && p.ground && p.x > 41 * T) { hit.jump = true; ph = 1; } }
+  else if (ph === 1) { keys.right = p.x < 43.3 * T; if (p.ride) ph = 2; }
+  else if (m.x >= 50 * T - 2) keys.right = true;
 }); }
 check('Ур.3: цифра 4 берётся на движущейся платформе', game.L.seqs[3].got);
 
-setup(2, 63); step(120, () => { keys.right = true; });
-check('Ур.3: закрытая дверь не пускает', game.state === 'play' && game.p.x < 66 * T, game.bubble && game.bubble.text);
+setup(2, 69); game.L.crit.length = 0; step(120, () => { keys.right = true; });
+check('Ур.3: закрытая дверь не пускает', game.state === 'play' && game.p.x < 74 * T, game.bubble && game.bubble.text);
 game.L.seqs.forEach(s => { s.got = true; }); game.seqGot = 5; game.doorOpen = true;
 step(300, () => { keys.right = true; });
 check('Ур.3: открытая дверь пускает к детальке', game.state === 'win');
 
-setup(3, 57); step(240, () => { keys.right = true; });
+setup(3, 60); game.L.crit.length = 0; step(240, () => { keys.right = true; });
 check('Ур.4: пружинка забрасывает на платформу с буквой Р', game.L.seqs[2].got);
 
 setup(3, 33); game.L.crit.length = 0; { let ph = 0; step(900, p => {
@@ -66,13 +66,13 @@ setup(3, 33); game.L.crit.length = 0; { let ph = 0; step(900, p => {
 }); }
 check('Ур.4: лифт поднимает к букве И', game.L.seqs[1].got);
 
-setup(4, 34); game.L.crit.length = 0; { let ph = 0; step(1200, p => {
+setup(4, 39); game.L.crit.length = 0; { let ph = 0; step(1200, p => {
   const m = game.L.movers[0];
-  if (ph === 0) { if (m.x <= 37 * T + 1) { hit.jump = true; keys.right = true; ph = 1; } }
+  if (ph === 0) { keys.right = p.x < 40.2 * T; if (m.x <= 42 * T + 1 && m.wait > 0 && p.ground && p.x > 40 * T) { hit.jump = true; keys.right = true; ph = 1; } }
   else if (ph === 1) { keys.right = p.x + p.w / 2 < m.x + m.w / 2; if (p.ride) ph = 2; if (p.ground && !p.ride) ph = 0; }
-  else if (m.x >= 43 * T - 1) keys.right = true;
+  else if (m.x >= 49 * T - 1) keys.right = true;
 }); }
-check('Ур.5: платформа перевозит через большую яму', game.p.x > 46 * T, 'x=' + (game.p.x / T).toFixed(1));
+check('Ур.5: платформа перевозит через большую яму', game.p.x > 54 * T, 'x=' + (game.p.x / T).toFixed(1));
 
 setup(0, 20); { const c = game.L.crit[0]; c.x = 21.3 * T; c.vx = 0; step(30, (p, i) => { if (i === 5) hit.attack = true; });
 check('Меч побеждает врага', c.dead); }
@@ -90,14 +90,54 @@ check('Ур.2: жук кидается шишками', shots > 0); }
 setup(2, 30); { const h = game.L.crit.find(c => c.kind === 'hop'); let minY = h.y; step(120, () => { minY = Math.min(minY, h.y); });
 check('Ур.3: «Ноль» прыгает', h.baseY - minY > 80, Math.round(h.baseY - minY) + 'px'); }
 
-setup(4, 99); { const b = game.L.boss; step(3600, p => {
+setup(4, 108); { const b = game.L.boss; step(3600, p => {
   p.inv = 0.5;
   const dx = b.x - (p.x + p.w / 2); keys.right = dx > 40; keys.left = dx < -40;
-  if (p.ground && Math.abs(dx) < 90) hit.jump = true;
+  if (p.ground && b.state !== 'sorry' && Math.abs(dx) < 90) hit.jump = true;
   if (!p.ground && p.vy > -200 && Math.abs(dx) < 110) hit.attack = true;
   if (b.state === 'sorry') { keys.left = false; keys.right = true; }
 });
-check('Мир побеждает босса и забирает детальку', b.state === 'sorry' && game.state === 'win'); }
+check('Мир побеждает Ветра (4 удара) и забирает детальку', b.maxHp === 4 && b.state === 'sorry' && game.state === 'win'); }
+
+// ---------- Новые механики (уровни 6–10) ----------
+setup(0, 30); game.L.crit.length = 0; { const hp = game.p.hp; game.p.x = 55.5 * T; game.p.y = 9 * T - 60; game.falls = 0; step(120);
+check('Падение в яму отнимает сердечко', game.falls === 1 && game.p.hp === hp - 1, 'hp=' + game.p.hp); }
+
+const slide = wi => { setup(wi, 4); game.L.crit.length = 0; step(60, () => { keys.right = true; }); const x0 = game.p.x; step(90); return game.p.x - x0; };
+{ const a = slide(0), b = slide(5);
+check('Ур.6: на льду герой скользит дальше', b > a * 3, `обычно ${a.toFixed(0)}px, на льду ${b.toFixed(0)}px`); }
+
+setup(6, 2); game.L.crit.length = 0; { const m = game.L.movers[0], p = game.p; p.x = m.x + 40; p.y = m.y - p.h; step(30); game.falls = 0;
+step(60, (pp, i) => { if (i === 0) hit.jump = true; });
+check('Прыжок на плывущем плоту — приземляешься обратно на плот', p.ride === m && game.falls === 0); }
+
+setup(6, 2); { const f = game.L.crit.find(c => c.look === 'fish'); let minY = f.y; step(240, () => { minY = Math.min(minY, f.y); });
+check('Ур.7: рыбка выпрыгивает из воды', minY < 7 * T, 'до ряда ' + (minY / T).toFixed(1)); }
+
+setup(7, 10); game.L.crit.length = 0; { const m = game.L.movers[0]; let fell = false, back = false;
+step(600, (p, i) => { keys.right = !p.ride && !fell && p.x < 14.3 * T; if (i === 2) hit.jump = true; if (m.fall) fell = true; if (fell && !m.fall && m.y === m.y0) back = true; });
+check('Ур.8: печенька крошится, падает и появляется снова', fell && back); }
+
+setup(8, 7); game.L.crit.length = 0; { game.falls = 0; let maxUp = 0; step(40, p => { keys.right = true; maxUp = Math.min(maxUp, p.vy); });
+check('Ур.9: колючки отнимают сердечко и подбрасывают', game.p.hp === 2 && maxUp < -500 && game.falls === 0, 'hp=' + game.p.hp); }
+
+setup(8, 16); { const c = game.L.crit.find(e => e.spiky); c.x = 17 * T; c.vx = 0; const p = game.p; p.x = 17 * T; p.y = 5 * T; p.vy = 300; step(20);
+check('Ур.9: на ёжика прыгать нельзя — больно', !c.dead && game.p.hp === 2);
+game.p.inv = 0; game.p.hp = 3; p.x = 15.6 * T; p.y = 9 * T + T - p.h; p.vy = 0; p.face = 1; c.x = 16.6 * T; step(30, (pp, i) => { if (i === 2) hit.attack = true; });
+check('Ур.9: ёжика побеждает меч', c.dead); }
+
+const jumpH = wi => { setup(wi, 2); const p = game.p; let top = 1e9; step(80, (pp, i) => { if (i === 2) hit.jump = true; if (i > 2) top = Math.min(top, pp.y); }); return p.y - top; };
+{ const a = jumpH(0), b = jumpH(9);
+check('Ур.10: в космосе прыжок выше', b > a * 1.15, `${Math.round(a)}px → ${Math.round(b)}px`); }
+
+setup(9, 111); { const b = game.L.boss; step(3600, p => {
+  p.inv = 0.5;
+  const dx = b.x - (p.x + p.w / 2); keys.right = dx > 40; keys.left = dx < -40;
+  if (p.ground && b.state !== 'sorry' && Math.abs(dx) < 90) hit.jump = true;
+  if (!p.ground && p.vy > -200 && Math.abs(dx) < 110) hit.attack = true;
+  if (b.state === 'sorry') { keys.left = false; keys.right = true; }
+});
+check('Мир побеждает Ворчуна-Метеора (5 ударов) и забирает корону', b.kind === 'meteor' && b.maxHp === 5 && game.state === 'win'); }
 
 // ---------- Ясмина ----------
 A.setHero('yas');
@@ -107,19 +147,19 @@ check('Звёздочка палочки сбивает врага издале�
 
 setup(3, 2);
 check('Ур.4 у Ясмины: 6 букв ЯСМИНА', game.L.seqs.length === 6 && A.WORLDS[3].seq.join('') === 'ЯСМИНА');
-for (const [col, idx, letter] of [[11, 1, 'С'], [31, 2, 'М'], [72, 5, 'А']]) {
+for (const [col, idx, letter] of [[11, 1, 'С'], [31, 2, 'М'], [75, 5, 'А']]) {
   setup(3, col); step(60, () => { keys.right = true; });
   check(`Ур.4 у Ясмины: буква ${letter} достаётся`, game.L.seqs[idx].got);
 }
 
-setup(4, 99); { const b = game.L.boss; step(3600, p => {
+for (const [wi, col] of [[4, 108], [9, 111]]) { setup(wi, col); const b = game.L.boss; step(3600, p => {
   p.inv = 0.5;
   const dx = b.x - (p.x + p.w / 2); keys.right = dx > 150; keys.left = dx < -150;
-  if (p.ground && Math.abs(dx) < 260) hit.jump = true;
+  if (p.ground && b.state === 'fight' && Math.abs(dx) < 260) hit.jump = true;
   if (!p.ground && p.vy > -300) { p.face = Math.sign(dx) || 1; hit.attack = true; }
   if (b.state === 'sorry') { keys.left = false; keys.right = true; }
 });
-check('Ясмина побеждает босса и забирает детальку', b.state === 'sorry' && game.state === 'win'); }
+check(`Ясмина побеждает босса уровня ${wi + 1}`, b.state === 'sorry' && game.state === 'win'); }
 
 A.setHero('mir');
 console.log(failed ? `\nНе прошло проверок: ${failed}` : '\nВсе проверки прошли.');

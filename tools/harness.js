@@ -27,7 +27,7 @@ global.setTimeout = () => {};
 
 const api = new Function(src + `
 return {
-  game, startLevel, updatePlay, keys, hit, T, ROWS, tileAt, isSolid, WORLDS, HEROES,
+  game, startLevel, updatePlay, renderPlay, renderMap, renderIntro, renderFinale, renderWin, keys, hit, T, ROWS, tileAt, isSolid, WORLDS, HEROES, save,
   setHero: h => { save.hero = h; applyHero(); }
 };`)();
 
